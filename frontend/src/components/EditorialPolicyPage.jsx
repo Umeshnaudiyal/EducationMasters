@@ -91,7 +91,7 @@ export default function EditorialPolicyPage() {
               <span>Official Editorial Standards &amp; Integrity Policy</span>
             </div>
 
-            <h1 className="text-2xl sm:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
+            <h1 className="text-2xl sm:text-4xl font-bold text-slate-900 tracking-tight leading-tight">
               Editorial Policy — EducationMasters.in
             </h1>
 

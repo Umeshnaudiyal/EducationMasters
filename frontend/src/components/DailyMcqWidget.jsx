@@ -75,7 +75,7 @@ export default function DailyMcqWidget() {
               <span>Interactive Quiz Sandbox</span>
             </div>
 
-            <h2 className="text-3xl font-extrabold text-[#23384e] tracking-tight leading-snug">
+            <h2 className="text-3xl font-bold text-[#23384e] tracking-tight leading-snug">
               Test Your Knowledge <br />
               <span className="text-[#007bff]">
                 Daily MCQ Practice
@@ -120,7 +120,7 @@ export default function DailyMcqWidget() {
 
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-slate-500">Score:</span>
-                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-extrabold text-xs border border-emerald-200">
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold text-xs border border-emerald-200">
                     {score} Pts
                   </span>
                 </div>

@@ -143,7 +143,7 @@ export default function NotFoundHubGrid() {
               {/* Bottom explore link */}
               <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-slate-500 group-hover:text-blue-600 transition-colors">
                 <span>Explore Section</span>
-                <span className="text-blue-600 font-extrabold group-hover:translate-x-1 transition-transform inline-block">
+                <span className="text-blue-600 font-bold group-hover:translate-x-1 transition-transform inline-block">
                   ➔
                 </span>
               </div>

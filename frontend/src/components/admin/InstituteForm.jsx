@@ -54,6 +54,7 @@ import {
 } from 'lucide-react';
 import MediaLibraryModal from '@/components/admin/MediaLibraryModal';
 import DeleteConfirmModal from '@/components/admin/DeleteConfirmModal';
+import FaqBuilder from '@/components/admin/FaqBuilder';
 import { getAuthToken } from '@/utils/auth';
 import { getImageUrl } from '@/utils/image';
 import { toast } from '@/context/ToastContext';
@@ -195,6 +196,14 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
     initialData?.district?._id || initialData?.district || ''
   );
   const [city, setCity] = useState(initialData?.city || '');
+  const [selectedCityRef, setSelectedCityRef] = useState(
+    initialData?.city_ref?._id || initialData?.city_ref || ''
+  );
+  const [citiesList, setCitiesList] = useState([]);
+  const [fetchingCities, setFetchingCities] = useState(false);
+  const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
+  const [cityVisibleLimit, setCityVisibleLimit] = useState(60);
+  const cityComboboxRef = useRef(null);
   const [address, setAddress] = useState(initialData?.address || '');
   const [gmap, setGmap] = useState(initialData?.gmap || '');
   const [video, setVideo] = useState(initialData?.video || '');
@@ -258,6 +267,12 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
       : 'publish'
   );
   const [isEditingStatus, setIsEditingStatus] = useState(false);
+  const [seo, setSeo] = useState({
+    meta_title: initialData?.seo?.meta_title || '',
+    meta_description: initialData?.seo?.meta_description || '',
+    meta_keywords: initialData?.seo?.meta_keywords || '',
+    allow_indexing: initialData?.seo?.allow_indexing ?? true,
+  });
 
   // Dynamic lists from backend
   const [statesList, setStatesList] = useState([]);
@@ -270,6 +285,9 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
   const [selectedFacilities, setSelectedFacilities] = useState(
     initialData?.facilities?.map((f) => (typeof f === 'object' ? f._id : f)) || []
   );
+
+  // Optional FAQs State
+  const [faqs, setFaqs] = useState(Array.isArray(initialData?.faqs) ? initialData.faqs : []);
 
   // Search filter for courses multi-select in right sidebar
   const [courseSearch, setCourseSearch] = useState('');
@@ -313,6 +331,7 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
       setSelectedState(initialData.state?._id || initialData.state || '');
       setSelectedDistrict(initialData.district?._id || initialData.district || '');
       setCity(initialData.city || '');
+      setSelectedCityRef(initialData.city_ref?._id || initialData.city_ref || '');
       setAddress(initialData.address || '');
       setGmap(initialData.gmap || '');
       setVideo(initialData.video || '');
@@ -381,6 +400,28 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
         initialData.facilities?.map((f) => (typeof f === 'object' ? f._id : f)) || []
       );
 
+      if (Array.isArray(initialData.faqs)) {
+        setFaqs(initialData.faqs);
+      } else {
+        setFaqs([]);
+      }
+
+      if (initialData.seo && typeof initialData.seo === 'object') {
+        setSeo({
+          meta_title: initialData.seo.meta_title || '',
+          meta_description: initialData.seo.meta_description || '',
+          meta_keywords: initialData.seo.meta_keywords || '',
+          allow_indexing: initialData.seo.allow_indexing ?? true,
+        });
+      } else {
+        setSeo({
+          meta_title: '',
+          meta_description: '',
+          meta_keywords: '',
+          allow_indexing: true,
+        });
+      }
+
       if (editorRef.current && initialData.about) {
         editorRef.current.innerHTML = initialData.about;
         updateWordCount();
@@ -388,16 +429,25 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
     }
   }, [initialData]);
 
+  const token = getAuthToken(session);
+
   // Load States, Courses, Facilities on mount with error resilience
   useEffect(() => {
+    let active = true;
     const loadInitialOptions = async () => {
       try {
+        const courseHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+        const coursesUrl = token
+          ? `${BACKEND_URL}/apis/v1/courses/all?include_all=true`
+          : `${BACKEND_URL}/apis/v1/courses/all`;
+
         const [resStates, resCourses, resFac] = await Promise.all([
-          fetch(`${BACKEND_URL}/apis/v1/states`).catch(() => null),
-          fetch(`${BACKEND_URL}/apis/v1/courses/all`).catch(() => null),
+          fetch(`${BACKEND_URL}/apis/v1/states?all=true`).catch(() => null),
+          fetch(coursesUrl, { headers: courseHeaders }).catch(() => null),
           fetch(`${BACKEND_URL}/apis/v1/facilities/all`).catch(() => null),
         ]);
 
+        if (!active) return;
         if (resStates && resStates.ok) {
           const dataStates = await resStates.json();
           if (dataStates.success) setStatesList(dataStates.data || []);
@@ -416,7 +466,31 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
     };
 
     loadInitialOptions();
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
+  // Resolve legacy state identifiers (name, slug, or sql_id) to State _id once loaded
+  useEffect(() => {
+    if (!selectedState || statesList.length === 0) return;
+    if (statesList.some((st) => String(st._id) === String(selectedState))) return;
+    const rawLower = String(selectedState).trim().toLowerCase();
+    const matched = statesList.find(
+      (st) =>
+        String(st.name || '').trim().toLowerCase() === rawLower ||
+        String(st.slug || '').trim().toLowerCase() === rawLower ||
+        (st.sql_id !== undefined && String(st.sql_id) === String(selectedState).trim())
+    );
+    if (!matched?._id) return;
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) setSelectedState(String(matched._id));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedState, statesList]);
 
   // Fetch districts whenever selected state changes
   useEffect(() => {
@@ -428,7 +502,7 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
     const fetchDistricts = async () => {
       try {
         setFetchingDistricts(true);
-        const res = await fetch(`${BACKEND_URL}/apis/v1/states/districts?stateId=${selectedState}`);
+        const res = await fetch(`${BACKEND_URL}/apis/v1/states/${encodeURIComponent(selectedState)}/districts?all=true`);
         if (!res.ok) throw new Error('Failed to load districts');
         const data = await res.json();
         if (data.success) {
@@ -443,6 +517,64 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
 
     fetchDistricts();
   }, [selectedState]);
+
+  // Resolve legacy district identifiers (name or sql_id) to District _id once loaded
+  useEffect(() => {
+    if (!selectedDistrict || districtsList.length === 0) return;
+    if (districtsList.some((dt) => String(dt._id) === String(selectedDistrict))) return;
+    const rawLower = String(selectedDistrict).trim().toLowerCase();
+    const matched = districtsList.find(
+      (dt) =>
+        String(dt.name || '').trim().toLowerCase() === rawLower ||
+        (dt.sql_id !== undefined && String(dt.sql_id) === String(selectedDistrict).trim())
+    );
+    if (!matched?._id) return;
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) setSelectedDistrict(String(matched._id));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDistrict, districtsList]);
+
+  // Fetch cities whenever selected state changes
+  useEffect(() => {
+    if (!selectedState) return;
+    let active = true;
+
+    const fetchCities = async () => {
+      try {
+        setFetchingCities(true);
+        const res = await fetch(`${BACKEND_URL}/apis/v1/cities?all=true&stateId=${selectedState}`);
+        if (!res.ok) throw new Error('Failed to load cities');
+        const data = await res.json();
+        if (active && data.success) {
+          setCitiesList(Array.isArray(data.data) ? data.data : []);
+        }
+      } catch (err) {
+        console.error('Error loading cities:', err);
+      } finally {
+        if (active) setFetchingCities(false);
+      }
+    };
+
+    fetchCities();
+    return () => {
+      active = false;
+    };
+  }, [selectedState]);
+
+  // Close city dropdown when clicking outside
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (cityComboboxRef.current && !cityComboboxRef.current.contains(e.target)) {
+        setCityDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
 
   // Helper to clear error when user types
   const handleFieldChange = (field, setter) => (e) => {
@@ -491,12 +623,17 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
   // Media Selection Handler
   const handleMediaSelect = (mediaItem) => {
     if (!mediaItem) return;
-    const url =
+    let url =
       mediaItem.file ||
       mediaItem.url ||
       mediaItem.img_url ||
       (mediaItem.path && mediaItem.name ? `${mediaItem.path.replace(/\/$/, '')}/${mediaItem.name}` : mediaItem.path) ||
       '';
+
+    if (url && typeof url === 'string') {
+      url = url.replace(/^\/?assets\/uploads\//i, '/uploads/');
+      if (url.startsWith('uploads/')) url = `/${url}`;
+    }
 
     if (mediaTarget === 'cover') {
       setCover(url);
@@ -692,6 +829,7 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
         state: selectedState || null,
         district: selectedDistrict || null,
         city: city.trim(),
+        city_ref: selectedCityRef || null,
         address: address.trim(),
         gmap: gmap.trim(),
         video: video.trim(),
@@ -706,6 +844,15 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
         status: submitStatus,
         courses: selectedCourses,
         facilities: selectedFacilities,
+        faqs: Array.isArray(faqs)
+          ? faqs.filter((f) => f && (f.question?.trim() || f.answer?.trim()))
+          : [],
+        seo: {
+          meta_title: seo.meta_title ? seo.meta_title.trim() : '',
+          meta_description: seo.meta_description ? seo.meta_description.trim() : '',
+          meta_keywords: seo.meta_keywords ? seo.meta_keywords.trim() : '',
+          allow_indexing: Boolean(seo.allow_indexing),
+        },
       };
 
       const url = isEdit
@@ -1031,8 +1178,13 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
                 <select
                   value={selectedState}
                   onChange={(e) => {
-                    setSelectedState(e.target.value);
+                    const nextVal = e.target.value;
+                    setSelectedState(nextVal);
                     setSelectedDistrict('');
+                    setSelectedCityRef('');
+                    setCity('');
+                    setCityVisibleLimit(60);
+                    if (!nextVal) setCitiesList([]);
                     if (errors.state) {
                       setErrors((prev) => {
                         const copy = { ...prev };
@@ -1103,16 +1255,122 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
                 )}
               </div>
 
-              {/* City */}
-              <div className="space-y-1 sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700">City</label>
+              {/* City / Town (Searchable DB Combobox with custom fallback) */}
+              <div className="space-y-1 sm:col-span-2 relative" ref={cityComboboxRef}>
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-semibold text-slate-700">City / Town</label>
+                  {selectedState && citiesList.length > 0 && (
+                    <span className="text-[10px] text-slate-400 font-medium">
+                      {fetchingCities ? 'Loading...' : `${citiesList.length} cities loaded`}
+                    </span>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={city}
-                  onChange={handleFieldChange('city', setCity)}
-                  placeholder="New Delhi"
+                  onFocus={() => {
+                    setCityDropdownOpen(true);
+                    setCityVisibleLimit(60);
+                  }}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCity(val);
+                    setCityDropdownOpen(true);
+                    setCityVisibleLimit(60);
+                    const matched = citiesList.find(
+                      (c) => String(c.name || '').toLowerCase() === val.trim().toLowerCase()
+                    );
+                    setSelectedCityRef(matched?._id || '');
+                    if (errors.city) {
+                      setErrors((prev) => {
+                        const updated = { ...prev };
+                        delete updated.city;
+                        return updated;
+                      });
+                    }
+                  }}
+                  placeholder={selectedState ? 'Search or type city / town...' : 'Select state or type city...'}
                   className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded text-xs text-slate-800 focus:outline-none focus:border-[#2271b1]"
                 />
+                {cityDropdownOpen && selectedState && citiesList.length > 0 && (
+                  <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-md shadow-lg z-30 max-h-56 overflow-y-auto divide-y divide-slate-100">
+                    {(() => {
+                      const q = city.trim().toLowerCase();
+                      const allFiltered = citiesList
+                        .filter((c) => !q || String(c.name || '').toLowerCase().includes(q))
+                        .sort((a, b) => {
+                          const aInDist = selectedDistrict && String(a.district?._id || a.district) === String(selectedDistrict) ? 1 : 0;
+                          const bInDist = selectedDistrict && String(b.district?._id || b.district) === String(selectedDistrict) ? 1 : 0;
+                          if (aInDist !== bInDist) return bInDist - aInDist;
+                          return String(a.name || '').localeCompare(String(b.name || ''));
+                        });
+                      const filtered = allFiltered.slice(0, cityVisibleLimit);
+
+                      if (allFiltered.length === 0) {
+                        return (
+                          <div className="px-3 py-2 text-[11px] text-slate-500">
+                            No listed match for &quot;{city}&quot; — custom city name will be saved.
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <>
+                          {filtered.map((c) => {
+                            const isMatchedDist =
+                              selectedDistrict && String(c.district?._id || c.district) === String(selectedDistrict);
+                            return (
+                              <button
+                                key={c._id}
+                                type="button"
+                                onClick={() => {
+                                  setCity(c.name);
+                                  setSelectedCityRef(c._id);
+                                  if (!selectedDistrict && (c.district?._id || c.district)) {
+                                    setSelectedDistrict(String(c.district._id || c.district));
+                                  }
+                                  setCityDropdownOpen(false);
+                                }}
+                                className={`w-full text-left px-3 py-1.5 text-xs flex items-center justify-between hover:bg-blue-50 cursor-pointer ${
+                                  String(selectedCityRef) === String(c._id) ? 'bg-blue-50/80 font-semibold text-[#135e96]' : 'text-slate-700'
+                                }`}
+                              >
+                                <span className="truncate">{c.name}</span>
+                                <span className="flex items-center gap-1 shrink-0 ml-2">
+                                  {c.is_major && (
+                                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
+                                      Major
+                                    </span>
+                                  )}
+                                  {c.district?.name && (
+                                    <span
+                                      className={`text-[10px] px-1.5 py-0.5 rounded ${
+                                        isMatchedDist
+                                          ? 'bg-emerald-100 text-emerald-800 font-medium'
+                                          : 'bg-slate-100 text-slate-500'
+                                      }`}
+                                    >
+                                      {c.district.name}
+                                    </span>
+                                  )}
+                                </span>
+                              </button>
+                            );
+                          })}
+                          {allFiltered.length > cityVisibleLimit && (
+                            <button
+                              type="button"
+                              onClick={() => setCityVisibleLimit(allFiltered.length)}
+                              className="w-full py-2 px-3 bg-blue-50/70 hover:bg-blue-100 text-[#135e96] text-[11px] font-bold text-center cursor-pointer transition-colors"
+                            >
+                              Load More ({allFiltered.length - cityVisibleLimit} remaining cities)
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
+                )}
               </div>
 
               {/* Institute Address */}
@@ -1544,6 +1802,108 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
               </button>
             </div>
           </div>
+
+          {/* 8. Optional Frequently Asked Questions (FAQs) */}
+          <FaqBuilder faqs={faqs} onChange={setFaqs} />
+
+          {/* 9. Search Engine Optimization (SEO) */}
+          <div className="bg-white border border-slate-200 rounded shadow-2xs p-5 space-y-4">
+            <div className="border-b border-slate-200 pb-2 flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+                  <Globe size={16} className="text-[#2271b1]" />
+                  <span>9. Search Engine Optimization (SEO)</span>
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Customize the Google search title, meta description, and indexing for this institute page.
+                </p>
+              </div>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                SEO Settings
+              </span>
+            </div>
+
+            <div className="space-y-3.5">
+              {/* Meta Title */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold text-slate-700">
+                    SEO Meta Title
+                  </label>
+                  <span className={`text-[10.5px] font-mono ${seo.meta_title.length > 60 ? 'text-amber-600 font-bold' : 'text-slate-400'}`}>
+                    {seo.meta_title.length} / 60 chars
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={seo.meta_title}
+                  onChange={(e) => setSeo((prev) => ({ ...prev, meta_title: e.target.value }))}
+                  placeholder={`${name || 'Institute Name'} - Courses, Fees, Reviews & Admissions`}
+                  className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded text-xs text-slate-800 focus:outline-none focus:border-[#2271b1]"
+                />
+                <p className="text-[10.5px] text-slate-400 mt-1">
+                  Leave blank to auto-generate from the institute name, city, and state.
+                </p>
+              </div>
+
+              {/* Meta Description */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold text-slate-700">
+                    SEO Meta Description
+                  </label>
+                  <span className={`text-[10.5px] font-mono ${seo.meta_description.length > 160 ? 'text-rose-600 font-bold' : 'text-slate-400'}`}>
+                    {seo.meta_description.length} / 160 chars
+                  </span>
+                </div>
+                <textarea
+                  rows={3}
+                  value={seo.meta_description}
+                  onChange={(e) => setSeo((prev) => ({ ...prev, meta_description: e.target.value }))}
+                  placeholder={`Explore ${name || 'Institute'}. Check courses, fee structure, student reviews, ratings, contact number, and admission details.`}
+                  className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded text-xs text-slate-800 focus:outline-none focus:border-[#2271b1] resize-none"
+                />
+                <p className="text-[10.5px] text-slate-400 mt-0.5">
+                  Brief summary shown in Google search result snippets.
+                </p>
+              </div>
+
+              {/* Meta Keywords */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Meta Keywords
+                </label>
+                <input
+                  type="text"
+                  value={seo.meta_keywords}
+                  onChange={(e) => setSeo((prev) => ({ ...prev, meta_keywords: e.target.value }))}
+                  placeholder="coaching institute, fees, reviews, admission, courses"
+                  className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded text-xs text-slate-800 focus:outline-none focus:border-[#2271b1]"
+                />
+              </div>
+
+              {/* Search Engine Indexing Toggle */}
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+                <div>
+                  <span className="text-xs font-bold text-slate-800 block">
+                    Allow Search Engine Indexing
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    When enabled, Google and other search engines are allowed to index this page (robots: index, follow).
+                  </span>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
+                  <input
+                    type="checkbox"
+                    checked={seo.allow_indexing}
+                    onChange={(e) => setSeo((prev) => ({ ...prev, allow_indexing: e.target.checked }))}
+                    className="sr-only peer"
+                  />
+                  <div className="w-9 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
+                </label>
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Right Sidebar: Publish Box + Courses Box + Facilities Box (4 Cols) */}
@@ -1878,7 +2238,7 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
                     return (
                       <label
                         key={c._id}
-                        className={`flex items-center gap-2 p-1.5 rounded cursor-pointer transition-colors select-none ${
+                        className={`flex items-start gap-2 p-1.5 rounded cursor-pointer transition-colors select-none ${
                           isChecked
                             ? 'bg-blue-100/80 text-blue-900 font-medium'
                             : 'hover:bg-slate-200/60 text-slate-700'
@@ -1888,9 +2248,20 @@ export default function InstituteForm({ initialData = null, isEdit = false }) {
                           type="checkbox"
                           checked={isChecked}
                           onChange={() => toggleCourse(c._id)}
-                          className="rounded border-slate-300 text-[#2271b1] focus:ring-[#2271b1]"
+                          className="mt-0.5 rounded border-slate-300 text-[#2271b1] focus:ring-[#2271b1]"
                         />
-                        <span className="truncate">{c.name}</span>
+                        <div className="flex-1 min-w-0">
+                          <span className="block truncate font-medium">{c.name}</span>
+                          {(c.duration || c.fees || c.category?.name) && (
+                            <div className="flex items-center gap-1 text-[10px] text-slate-500 mt-0.5">
+                              {c.category?.name && (
+                                <span className="text-blue-700 font-medium truncate max-w-[100px]">{c.category.name}</span>
+                              )}
+                              {c.duration && <span>• {c.duration}</span>}
+                              {c.fees && <span className="text-emerald-700 font-semibold">• {c.fees}</span>}
+                            </div>
+                          )}
+                        </div>
                       </label>
                     );
                   })

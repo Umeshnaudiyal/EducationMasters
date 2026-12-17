@@ -2,11 +2,11 @@ import { Suspense } from 'react';
 import SubjectsPage from '@/components/SubjectsPage';
 
 export const metadata = {
-  title: 'All Subjects - MCQ Questions, Study Material & Mock Tests | Education Masters',
+  title: 'All Subjects - MCQ Questions, Study Material & Mock Tests',
   description: 'Explore all subjects for competitive exam preparation. Practice chapter-wise and topic-wise MCQ questions for History, Geography, Polity, Science, Computer, Economics, English, and more.',
   keywords: 'subjects, competitive exam subjects, gk subjects mcq, online study subjects, ssc subjects, upsc subjects, ctet subjects',
   openGraph: {
-    title: 'All Subjects - MCQ Questions, Study Material & Mock Tests | Education Masters',
+    title: 'All Subjects - MCQ Questions, Study Material & Mock Tests',
     description: 'Explore all subjects for competitive exam preparation. Practice chapter-wise and topic-wise MCQ questions.',
     url: 'https://educationmasters.in/subjects/',
     siteName: 'Education Masters',
@@ -20,7 +20,7 @@ export const metadata = {
 const subjectsCollectionSchema = {
   '@context': 'https://schema.org',
   '@type': 'CollectionPage',
-  'name': 'All Subjects - MCQ Questions, Study Material & Mock Tests | Education Masters',
+  'name': 'All Subjects - MCQ Questions, Study Material & Mock Tests',
   'description': 'Explore all subjects for competitive exam preparation. Practice chapter-wise and topic-wise MCQ questions for History, Geography, Polity, Science, Computer, Economics, English, and more.',
   'url': 'https://educationmasters.in/subjects/',
   'breadcrumb': {

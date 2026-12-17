@@ -277,9 +277,9 @@ const NotFoundMcqQuiz = forwardRef(function NotFoundMcqQuiz(props, ref) {
                 <div className="space-y-1 text-xs sm:text-sm">
                   <div className="font-bold flex items-center gap-2">
                     {selectedOption === currentQ.correct ? (
-                      <span className="text-emerald-300 font-extrabold">🎉 Brilliant! Correct Answer (+2 Marks)</span>
+                      <span className="text-emerald-300 font-bold">🎉 Brilliant! Correct Answer (+2 Marks)</span>
                     ) : (
-                      <span className="text-amber-300 font-extrabold">💡 Note: Correct Answer is Option ({currentQ.correct})</span>
+                      <span className="text-amber-300 font-bold">💡 Note: Correct Answer is Option ({currentQ.correct})</span>
                     )}
                   </div>
                   <p className="text-slate-300 leading-relaxed">

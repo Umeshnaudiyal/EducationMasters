@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /edu-admin/
+Disallow: /edu-login/
+Disallow: /api/
+
+Sitemap: https://educationmasters.in/sitemap.xml

@@ -72,6 +72,14 @@ const userSchema = new mongoose.Schema(
       isActive: { type: Boolean, default: true },
       maxUsers: { type: Number, default: 5 },
     },
+    topicSubscription: {
+      planId: { type: mongoose.Schema.Types.ObjectId, ref: 'TopicPlan', default: null },
+      planName: { type: String, default: '' },
+      isLifetime: { type: Boolean, default: false },
+      startDate: { type: Date },
+      expiryDate: { type: Date, default: null },
+      isActive: { type: Boolean, default: false },
+    },
     image: { type: String, trim: true },
     bio: {
       type: String,
@@ -148,8 +156,15 @@ const userSchema = new mongoose.Schema(
     backend: Number,
     gender: {
       type: String,
+      set: function (v) {
+        if (v === 1 || v === '1' || String(v).toLowerCase() === 'male') return 'Male';
+        if (v === 2 || v === '2' || String(v).toLowerCase() === 'female') return 'Female';
+        if (v === 0 || v === '0' || String(v).toLowerCase() === 'other') return 'Other';
+        if (!v || v === 'null' || v === 'undefined') return 'Male';
+        return v;
+      },
       enum: {
-        values: ['Male', 'Female', 'Other', ''],
+        values: ['Male', 'Female', 'Other', '', null],
         message: '{VALUE} is not a valid gender option',
       },
       default: 'Male',
@@ -161,6 +176,7 @@ const userSchema = new mongoose.Schema(
     session_expires_at: { type: Date },
     google_id: { type: String, index: true },
     auth_provider: { type: String, enum: ['local', 'google'], default: 'local' },
+    registration_path: { type: String, trim: true, default: '/' },
     is_phone_verified: { type: Boolean, default: false },
     otp: String,
     otp_expires_at: Date,
@@ -175,6 +191,16 @@ const userSchema = new mongoose.Schema(
   },
   { timestamps: true, strict: false }
 );
+
+userSchema.pre('validate', function () {
+  if (this.gender !== undefined && this.gender !== null) {
+    const g = String(this.gender).trim().toLowerCase();
+    if (g === '1' || g === 'male') this.gender = 'Male';
+    else if (g === '2' || g === 'female') this.gender = 'Female';
+    else if (g === '0' || g === '3' || g === 'other') this.gender = 'Other';
+    else if (!this.gender || g === 'null' || g === 'undefined') this.gender = 'Male';
+  }
+});
 
 userSchema.pre('save', async function () {
   if (!this.isModified('password') || !this.password) return;

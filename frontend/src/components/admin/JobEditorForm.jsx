@@ -15,6 +15,10 @@ import {
   Search,
   X,
   AlertCircle,
+  Link2,
+  Trash2,
+  Trophy,
+  Table2,
 } from 'lucide-react';
 import { getImageUrl } from '@/utils/image';
 import { cleanHtmlContent } from '@/utils/cleanHtml';
@@ -22,13 +26,14 @@ import JoditEditorWrapper from '@/components/admin/JoditEditorWrapper';
 import MediaLibraryModal from '@/components/admin/MediaLibraryModal';
 import AdminLoader from '@/components/admin/AdminLoader';
 import SearchableSelectPanel from '@/components/admin/SearchableSelectPanel';
+import FaqBuilder from '@/components/admin/FaqBuilder';
 import { getAuthToken } from '@/utils/auth';
 import { toast } from '@/context/ToastContext';
 import { BACKEND_URL } from '@/utils/api';
 
 export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
   const router = useRouter();
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
 
   // Input References for Smooth Scrolling on Validation Errors
   const titleRef = useRef(null);
@@ -134,19 +139,21 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
       newErrors.appUrl = 'Job Application URL is required.';
     }
 
-    const strippedEligibility = (eligibility || '').replace(/<[^>]*>/g, '').trim();
-    if (!eligibility || !eligibility.trim() || strippedEligibility === '') {
-      newErrors.eligibility = 'Eligibility Criteria is required.';
-    }
+    if (layoutVersion < 2) {
+      const strippedEligibility = (eligibility || '').replace(/<[^>]*>/g, '').trim();
+      if (!eligibility || !eligibility.trim() || strippedEligibility === '') {
+        newErrors.eligibility = 'Eligibility Criteria is required.';
+      }
 
-    const strippedFee = (applicationFee || '').replace(/<[^>]*>/g, '').trim();
-    if (!applicationFee || !applicationFee.trim() || strippedFee === '') {
-      newErrors.applicationFee = 'Application Fee details are required.';
-    }
+      const strippedFee = (applicationFee || '').replace(/<[^>]*>/g, '').trim();
+      if (!applicationFee || !applicationFee.trim() || strippedFee === '') {
+        newErrors.applicationFee = 'Application Fee details are required.';
+      }
 
-    const strippedPay = (payScale || '').replace(/<[^>]*>/g, '').trim();
-    if (!payScale || !payScale.trim() || strippedPay === '') {
-      newErrors.payScale = 'Pay Scale (Salary Structure) is required.';
+      const strippedPay = (payScale || '').replace(/<[^>]*>/g, '').trim();
+      if (!payScale || !payScale.trim() || strippedPay === '') {
+        newErrors.payScale = 'Pay Scale (Salary Structure) is required.';
+      }
     }
 
     const strippedDesc = (jobDescription || '').replace(/<[^>]*>/g, '').trim();
@@ -178,14 +185,7 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
   const [title, setTitle] = useState('');
   const [slug, setSlug] = useState('');
   const [isCustomSlug, setIsCustomSlug] = useState(Boolean(slugOrId));
-  const [status, setStatus] = useState('publish');
-
-  // Sync default status for author
-  useEffect(() => {
-    if (isAuthor && status === 'publish') {
-      setStatus('pending');
-    }
-  }, [isAuthor, status]);
+  const [status, setStatus] = useState(isAuthor ? 'pending' : 'publish');
 
   // Job Specific Form Fields (Matching Reference Screenshot)
   const [postName, setPostName] = useState(''); // Job Post Name (Name of Exam)
@@ -201,11 +201,20 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
   const [appUrl, setAppUrl] = useState(''); // Job Application URL
   const [notiUrl, setNotiUrl] = useState(''); // Job Notification URL
 
-  // Rich Text Editors
-  const [eligibility, setEligibility] = useState(''); // Eligibility Criteria
-  const [applicationFee, setApplicationFee] = useState(''); // Application Fee
-  const [payScale, setPayScale] = useState(''); // Pay Scale (Salary Structure)
+  // Rich Text Editors & FAQs
+  const [layoutVersion, setLayoutVersion] = useState(isEdit || slugOrId ? 1 : 2);
+  const [eligibility, setEligibility] = useState(''); // Eligibility Criteria (legacy v1)
+  const [applicationFee, setApplicationFee] = useState(''); // Application Fee (legacy v1)
+  const [payScale, setPayScale] = useState(''); // Pay Scale (legacy v1)
   const [jobDescription, setJobDescription] = useState(''); // Job Description
+  const [bodySection1, setBodySection1] = useState(''); // Free Editor 1 (v2)
+  const [bodySection2, setBodySection2] = useState(''); // Free Editor 2 (v2)
+  const [customOverviewRows, setCustomOverviewRows] = useState([]);
+  const [ctaLinks, setCtaLinks] = useState([]);
+  const [mockTestSeriesList, setMockTestSeriesList] = useState([]);
+  const [selectedMockTestIds, setSelectedMockTestIds] = useState([]);
+  const [mockTestSearch, setMockTestSearch] = useState('');
+  const [faqs, setFaqs] = useState([]); // Structured FAQs
 
   // Right Sidebar State
   const [featuredMedia, setFeaturedMedia] = useState(null);
@@ -275,7 +284,7 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
       .catch((err) => console.error('Failed to load countries:', err));
 
     // 3. Fetch States
-    fetch(`${BACKEND_URL}/apis/v1/states`)
+    fetch(`${BACKEND_URL}/apis/v1/states?all=true`)
       .then((res) => res.json())
       .then((data) => {
         if (data.success && Array.isArray(data.data)) {
@@ -283,16 +292,31 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
         }
       })
       .catch((err) => console.error('Failed to load states:', err));
+
+    // 4. Fetch Mock Test Directories
+    fetch(`${BACKEND_URL}/apis/v1/mock-test-series?limit=100`)
+      .then((res) => res.json())
+      .then((data) => {
+        const rows = Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
+        setMockTestSeriesList(rows);
+      })
+      .catch((err) => console.error('Failed to load mock test series:', err));
   }, []);
 
   // Fetch Job Data if Editing
   useEffect(() => {
     if (slugOrId) {
+      if (sessionStatus === 'loading') return;
       const fetchJobData = async () => {
         try {
           setFetchingJob(true);
+          const token = getAuthToken(session);
+          const headers = {
+            'x-bypass-cache': '1',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          };
           const endpoint = `${BACKEND_URL}/apis/v1/jobs/${slugOrId}`;
-          const res = await fetch(endpoint);
+          const res = await fetch(endpoint, { headers, cache: 'no-store' });
           const data = await res.json();
           if (data.success && data.data) {
             const j = data.data;
@@ -327,15 +351,25 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
             setNotiUrl(j.noti_link || j.links?.site_url || '');
 
             // Rich Text Content (Eligibility, Application Fee, Pay Scale, Description)
+            setLayoutVersion(Number(j.layout_version) === 2 ? 2 : 1);
             setEligibility(cleanHtmlContent(typeof j.eligibility === 'string' ? j.eligibility : ''));
-            setApplicationFee(cleanHtmlContent(typeof j.fees === 'string' ? j.fees : (j.application_fee || j.fees?.fee_mode || '')));
-            setPayScale(cleanHtmlContent(typeof j.salary === 'string' ? j.salary : (j.pay_scale || '')));
+            setApplicationFee(cleanHtmlContent(typeof j.application_fee === 'string' && j.application_fee ? j.application_fee : (typeof j.fees === 'string' ? j.fees : (j.fees?.fee_mode || ''))));
+            setPayScale(cleanHtmlContent(typeof j.salary === 'string' && j.salary ? j.salary : (typeof j.pay_scale === 'string' ? j.pay_scale : '')));
             setJobDescription(cleanHtmlContent(typeof j.description === 'string' ? j.description : (j.content || '')));
+            setBodySection1(cleanHtmlContent(typeof j.body_section_1 === 'string' ? j.body_section_1 : ''));
+            setBodySection2(cleanHtmlContent(typeof j.body_section_2 === 'string' ? j.body_section_2 : ''));
+            setCustomOverviewRows(Array.isArray(j.custom_overview_rows) ? j.custom_overview_rows : []);
+            setCtaLinks(Array.isArray(j.cta_links) ? j.cta_links : []);
+            setSelectedMockTestIds(
+              Array.isArray(j.mock_test_directories)
+                ? j.mock_test_directories.map((m) => String(m?._id || m)).filter(Boolean)
+                : []
+            );
 
             // SEO Metadata
             setMetaTitle(j.metadata?.m_title || j.title || '');
             const loadedStatus = j.status === 'publish' || j.status === 'published' ? 'publish' : j.status || 'draft';
-            setStatus(isAuthor && loadedStatus === 'publish' ? 'pending' : loadedStatus);
+            setStatus(loadedStatus);
             setMetaKeywords(j.metadata?.m_keys || '');
             setMetaDescription(j.metadata?.m_desc || '');
             setAllowIndexing(j.metadata?.robots !== 0);
@@ -361,6 +395,13 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
             if (j.state) {
               setSelectedState(typeof j.state === 'object' ? j.state.name : j.state);
             }
+
+            // FAQs
+            if (j.faqs && Array.isArray(j.faqs)) {
+              setFaqs(j.faqs);
+            } else {
+              setFaqs([]);
+            }
           }
         } catch (err) {
           console.error('Failed to load job data:', err);
@@ -373,7 +414,7 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
     } else {
       setFetchingJob(false);
     }
-  }, [slugOrId]);
+  }, [slugOrId, session, sessionStatus]);
 
   // Handle Media Selection
   const handleMediaSelected = (mediaItem) => {
@@ -387,10 +428,14 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
       return;
     }
 
-    // Coerce status for authors
+    // For authors: if editing an existing published post, preserve 'publish'; otherwise new/draft posts submit as 'pending'
     let finalStatus = submitStatus;
     if (isAuthor && (finalStatus === 'publish' || finalStatus === 'published')) {
-      finalStatus = 'pending';
+      if (status === 'publish' && (actualId || slugOrId || isEdit)) {
+        finalStatus = 'publish';
+      } else {
+        finalStatus = 'pending';
+      }
     }
 
     setIsSubmitting(true);
@@ -427,6 +472,25 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
         pay_scale: payScale,
         salary: payScale,
         description: jobDescription,
+        layout_version: layoutVersion,
+        body_section_1: bodySection1,
+        body_section_2: bodySection2,
+        custom_overview_rows: customOverviewRows
+          .map((r) => ({
+            label: String(r.label || '').trim(),
+            value: String(r.value || '').trim(),
+            url: String(r.url || '').trim(),
+          }))
+          .filter((r) => r.label && (r.value || r.url)),
+        cta_links: ctaLinks
+          .map((l) => ({
+            label: String(l.label || '').trim(),
+            url: String(l.url || '').trim(),
+            open_in_new_tab: l.open_in_new_tab !== false,
+          }))
+          .filter((l) => l.label && l.url),
+        mock_test_directories: selectedMockTestIds,
+        faqs: faqs.filter((f) => f.question?.trim() || f.answer?.trim()),
         dates: {
           start_date: appStartDate,
           last_date: appEndDate,
@@ -864,6 +928,294 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
               </div>
             </div>
 
+            {/* Extra Overview Table Rows (appended to Job Highlights Table) */}
+            <div className="bg-white border border-slate-300 rounded shadow-2xs overflow-hidden">
+              <div className="bg-[#f6f7f7] border-b border-slate-300 px-3.5 py-2 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Table2 size={14} className="text-[#2271b1]" />
+                  <h3 className="text-xs font-bold text-slate-800">
+                    Additional Overview Table Rows (Optional)
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCustomOverviewRows((prev) => [...prev, { label: '', value: '', url: '' }])
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-[#2271b1] hover:bg-[#135e96] text-white rounded cursor-pointer"
+                >
+                  <Plus size={12} /> Add Row
+                </button>
+              </div>
+              <div className="p-3 space-y-2 bg-white">
+                {customOverviewRows.length === 0 ? (
+                  <p className="text-xs text-slate-400">
+                    No extra overview rows added. Standard job details (Exam, Vacancies, Dates, Age, Links) are generated automatically.
+                  </p>
+                ) : (
+                  customOverviewRows.map((row, rIdx) => (
+                    <div key={rIdx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <input
+                        type="text"
+                        placeholder="Row Label (e.g. Selection Process)"
+                        value={row.label}
+                        onChange={(e) =>
+                          setCustomOverviewRows((prev) =>
+                            prev.map((item, i) => (i === rIdx ? { ...item, label: e.target.value } : item))
+                          )
+                        }
+                        className="sm:col-span-4 px-2.5 py-1.5 text-xs border border-slate-300 rounded outline-none focus:border-[#2271b1]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Value / Link Text (e.g. Written + PET)"
+                        value={row.value}
+                        onChange={(e) =>
+                          setCustomOverviewRows((prev) =>
+                            prev.map((item, i) => (i === rIdx ? { ...item, value: e.target.value } : item))
+                          )
+                        }
+                        className="sm:col-span-4 px-2.5 py-1.5 text-xs border border-slate-300 rounded outline-none focus:border-[#2271b1]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Optional URL (https://...)"
+                        value={row.url || ''}
+                        onChange={(e) =>
+                          setCustomOverviewRows((prev) =>
+                            prev.map((item, i) => (i === rIdx ? { ...item, url: e.target.value } : item))
+                          )
+                        }
+                        className="sm:col-span-3 px-2.5 py-1.5 text-xs border border-slate-300 rounded outline-none focus:border-[#2271b1]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCustomOverviewRows((prev) => prev.filter((_, i) => i !== rIdx))
+                        }
+                        className="sm:col-span-1 inline-flex items-center justify-center p-1.5 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                        title="Remove row"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Mock Test Directories Selector (works on both New & Earlier Jobs) */}
+            <div className="bg-white border border-slate-300 rounded shadow-2xs overflow-hidden">
+              <div className="bg-[#f6f7f7] border-b border-slate-300 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Trophy size={14} className="text-amber-600" />
+                  <h3 className="text-xs font-bold text-slate-800">
+                    Mock Test Directories (Shown in Light Yellow Slider after Overview Ad)
+                  </h3>
+                </div>
+                <span className="text-[11px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full">
+                  {selectedMockTestIds.length} Selected
+                </span>
+              </div>
+              <div className="p-3 space-y-2.5 bg-white">
+                <div className="relative">
+                  <Search size={13} className="absolute left-2.5 top-2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={mockTestSearch}
+                    onChange={(e) => setMockTestSearch(e.target.value)}
+                    placeholder="Search mock test directories..."
+                    className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded outline-none focus:border-[#2271b1]"
+                  />
+                </div>
+                <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5 p-1">
+                  {mockTestSeriesList
+                    .filter((m) =>
+                      !mockTestSearch.trim()
+                        ? true
+                        : String(m.title || '')
+                            .toLowerCase()
+                            .includes(mockTestSearch.trim().toLowerCase())
+                    )
+                    .map((series) => {
+                      const sid = String(series._id);
+                      const checked = selectedMockTestIds.includes(sid);
+                      return (
+                        <label
+                          key={sid}
+                          className={`flex items-center gap-2 px-2.5 py-1.5 rounded border text-xs cursor-pointer transition-colors ${
+                            checked
+                              ? 'bg-amber-50 border-amber-300 text-slate-900 font-semibold'
+                              : 'bg-slate-50/60 border-slate-200 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setSelectedMockTestIds((prev) =>
+                                prev.includes(sid) ? prev.filter((x) => x !== sid) : [...prev, sid]
+                              )
+                            }
+                            className="h-3.5 w-3.5 accent-amber-600"
+                          />
+                          <span className="truncate">{series.title}</span>
+                        </label>
+                      );
+                    })}
+                </div>
+              </div>
+            </div>
+
+            {layoutVersion >= 2 ? (
+              /* NEW 3-EDITOR FLEXIBLE JOB LAYOUT */
+              <div className="space-y-4">
+                {/* Editor 1: Job Description (labeled) */}
+                <div
+                  ref={descriptionRef}
+                  className={`bg-white border rounded shadow-2xs overflow-hidden transition-all duration-200 ${
+                    errors.description
+                      ? 'border-rose-500 ring-2 ring-rose-500/20'
+                      : 'border-slate-300'
+                  }`}
+                >
+                  <div className="bg-[#f6f7f7] border-b border-slate-300 px-3 py-2 flex items-center justify-between">
+                    <h3 className="text-xs font-bold text-slate-800">
+                      Job Description <span className="text-rose-500">*</span>
+                    </h3>
+                    {errors.description && (
+                      <span className="text-[10px] font-semibold text-rose-600 bg-rose-50 px-1.5 py-0.2 rounded border border-rose-200">
+                        Required
+                      </span>
+                    )}
+                  </div>
+                  <div className="p-0.5 bg-white">
+                    <JoditEditorWrapper
+                      value={jobDescription}
+                      onChange={(newVal) => {
+                        setJobDescription(newVal);
+                        clearError('description');
+                      }}
+                      height={240}
+                      placeholder="Enter main job introduction & description..."
+                    />
+                  </div>
+                  {errors.description && (
+                    <div className="px-3 py-1.5 bg-rose-50 border-t border-rose-200 flex items-center gap-1.5 text-xs font-medium text-rose-600">
+                      <AlertCircle size={13} className="shrink-0 text-rose-500" />
+                      <span>{errors.description}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Editor 2: Free Content Section 1 (No fixed heading on frontend) */}
+                <div className="bg-white border border-slate-300 rounded shadow-2xs overflow-hidden">
+                  <div className="bg-[#f6f7f7] border-b border-slate-300 px-3 py-2 flex items-center justify-between">
+                    <h3 className="text-xs font-bold text-slate-800">
+                      Content Section 1 (Free Editor — add your own headings &amp; tables)
+                    </h3>
+                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                      Shown After Mock Tests
+                    </span>
+                  </div>
+                  <div className="p-0.5 bg-white">
+                    <JoditEditorWrapper
+                      value={bodySection1}
+                      onChange={setBodySection1}
+                      height={280}
+                      placeholder="Add your own headings (e.g., Eligibility, Vacancy, Important Dates, Fees, Tables)..."
+                    />
+                  </div>
+                </div>
+
+                {/* Custom CTA Link Buttons Between Editor 2 and Editor 3 */}
+                <div className="bg-white border border-slate-300 rounded shadow-2xs overflow-hidden">
+                  <div className="bg-[#f6f7f7] border-b border-slate-300 px-3.5 py-2 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Link2 size={14} className="text-[#2271b1]" />
+                      <h3 className="text-xs font-bold text-slate-800">
+                        Action Link Buttons (Displayed Between Content Section 1 &amp; Section 2)
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCtaLinks((prev) => [
+                          ...prev,
+                          { label: '', url: '', open_in_new_tab: true },
+                        ])
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-[#2271b1] hover:bg-[#135e96] text-white rounded cursor-pointer"
+                    >
+                      <Plus size={12} /> Add Link Button
+                    </button>
+                  </div>
+                  <div className="p-3 space-y-2 bg-white">
+                    {ctaLinks.length === 0 ? (
+                      <p className="text-xs text-slate-400">
+                        Add custom blue CTA buttons (e.g., &quot;UKSSSC Police Constable Online Application Link: Click to Apply&quot;).
+                      </p>
+                    ) : (
+                      ctaLinks.map((lnk, lIdx) => (
+                        <div key={lIdx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                          <input
+                            type="text"
+                            placeholder="Button Label (e.g. Online Application Link: Click to Apply)"
+                            value={lnk.label}
+                            onChange={(e) =>
+                              setCtaLinks((prev) =>
+                                prev.map((item, i) => (i === lIdx ? { ...item, label: e.target.value } : item))
+                              )
+                            }
+                            className="sm:col-span-6 px-2.5 py-1.5 text-xs border border-slate-300 rounded outline-none focus:border-[#2271b1]"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Target URL (https://...)"
+                            value={lnk.url}
+                            onChange={(e) =>
+                              setCtaLinks((prev) =>
+                                prev.map((item, i) => (i === lIdx ? { ...item, url: e.target.value } : item))
+                              )
+                            }
+                            className="sm:col-span-5 px-2.5 py-1.5 text-xs border border-slate-300 rounded outline-none focus:border-[#2271b1]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setCtaLinks((prev) => prev.filter((_, i) => i !== lIdx))}
+                            className="sm:col-span-1 inline-flex items-center justify-center p-1.5 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                            title="Remove link"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                {/* Editor 3: Free Content Section 2 */}
+                <div className="bg-white border border-slate-300 rounded shadow-2xs overflow-hidden">
+                  <div className="bg-[#f6f7f7] border-b border-slate-300 px-3 py-2 flex items-center justify-between">
+                    <h3 className="text-xs font-bold text-slate-800">
+                      Content Section 2 (Free Editor — add your own headings &amp; details)
+                    </h3>
+                    <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                      Shown After Link Buttons
+                    </span>
+                  </div>
+                  <div className="p-0.5 bg-white">
+                    <JoditEditorWrapper
+                      value={bodySection2}
+                      onChange={setBodySection2}
+                      height={260}
+                      placeholder="Add remaining sections, syllabus, selection process, how to apply..."
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
             {/* Row 7: Two Rich Text Editors (Eligibility Criteria & Application Fee) */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {/* Eligibility Criteria */}
@@ -1021,6 +1373,11 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
                 )}
               </div>
             </div>
+              </>
+            )}
+
+            {/* Row 8.5: Structured FAQ Builder */}
+            <FaqBuilder faqs={faqs} onChange={setFaqs} />
 
             {/* Row 9: SEO Tags Section Accordion */}
             <div
@@ -1191,9 +1548,14 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
                     <select
                       value={status}
                       onChange={(e) => setStatus(e.target.value)}
-                      className="px-2 py-0.5 bg-white border border-slate-300 rounded text-xs text-slate-700 focus:outline-none focus:border-[#2271b1]"
+                      disabled={isAuthor && status === 'publish'}
+                      className={`px-2 py-0.5 bg-white border border-slate-300 rounded text-xs text-slate-700 focus:outline-none focus:border-[#2271b1] ${
+                        isAuthor && status === 'publish' ? 'bg-slate-50 cursor-not-allowed' : ''
+                      }`}
                     >
-                      {!isAuthor && <option value="publish">Published</option>}
+                      <option value="publish" disabled={isAuthor && status !== 'publish'}>
+                        {status === 'publish' ? 'Published (Approved)' : 'Published'}
+                      </option>
                       <option value="pending">Pending Review</option>
                       <option value="draft">Draft</option>
                     </select>
@@ -1210,7 +1572,9 @@ export default function JobEditorForm({ slugOrId = null, isEdit = false }) {
                       {isSubmitting
                         ? 'Submitting...'
                         : isAuthor
-                        ? status === 'draft'
+                        ? status === 'publish'
+                          ? 'Update Published Post'
+                          : status === 'draft'
                           ? 'Save Draft'
                           : 'Submit for Review'
                         : isEdit || slugOrId

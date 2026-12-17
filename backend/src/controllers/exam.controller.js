@@ -3,7 +3,8 @@ import ApiResponse from '../utils/apiResponse.js';
 import ApiError from '../utils/apiError.js';
 import { Exam, MockTestSeries, MockTest, MockTestAttempt, Category, Subject } from '../models/index.js';
 import { validateUniqueSlug, slugify } from '../utils/slug.js';
-import { cleanHtmlContent } from '../utils/cleanHtml.js';
+import { cleanHtmlContent, stripHtmlToPlainText } from '../utils/cleanHtml.js';
+import { applyListStatusFilter, canViewDoc, getPublishedStatusFilter } from '../utils/publishFilter.js';
 
 const validateExamData = async (data, { isNew = false, currentId = null } = {}) => {
   const errors = {};
@@ -42,22 +43,15 @@ const validateExamData = async (data, { isNew = false, currentId = null } = {}) 
 export const getExams = asyncHandler(async (req, res) => {
   const page = parseInt(req.query.page, 10) || 1;
   const isAll = req.query.all === 'true' || req.query.limit === 'all';
-  const limit = isAll ? 500 : parseInt(req.query.limit, 10) || 12;
+  const limit = isAll ? (parseInt(req.query.limit, 10) || 1000) : parseInt(req.query.limit, 10) || 12;
   const skip = (page - 1) * limit;
   const search = (req.query.search || req.query.q || '').trim();
   const categoryFilter = req.query.category || '';
   const subjectFilter = req.query.subject || '';
-  const statusFilter = (req.query.status || 'published').toLowerCase();
 
   const query = {};
 
-  if (statusFilter === 'all') {
-    // Return all statuses (for admin)
-  } else if (statusFilter === 'draft') {
-    query.status = { $in: ['draft', 'Draft'] };
-  } else {
-    query.status = { $in: ['publish', 'published', 'Published', undefined, null] };
-  }
+  applyListStatusFilter(req, query);
 
   if (search) {
     query.$or = [
@@ -131,7 +125,7 @@ export const getExams = asyncHandler(async (req, res) => {
   const examIds = exams.map((e) => e._id);
   const seriesList = await MockTestSeries.find({
     examination: { $in: examIds },
-    status: { $in: ['publish', 'published', 'Published'] },
+    status: getPublishedStatusFilter(),
   })
     .select('_id title slug examination total_tests free_tests_count total_questions highlights badge')
     .lean();
@@ -154,7 +148,7 @@ export const getExams = asyncHandler(async (req, res) => {
     attemptsBySeries[String(a._id)] = a.count;
   });
 
-  const populatedExams = exams.map((exam) => {
+  const populatedExams = exams.map((exam, index) => {
     const childSeries = seriesByExam[String(exam._id)] || [];
     const totalSeries = childSeries.length;
     const totalTests = childSeries.reduce((acc, s) => acc + (s.total_tests || 0), 0);
@@ -184,8 +178,9 @@ export const getExams = asyncHandler(async (req, res) => {
 
     return {
       ...exam,
+      exam_code: exam.exam_code || exam.sql_id || (index + 1),
       total_series: totalSeries,
-      total_tests: totalTests > 0 ? totalTests : (totalSeries > 0 ? totalSeries * 10 : 0),
+      total_tests: totalTests,
       free_tests_count: freeTests,
       total_questions: totalQuestions,
       total_users: totalAttempts,
@@ -201,12 +196,35 @@ export const getExams = asyncHandler(async (req, res) => {
     };
   });
 
+  // Sort populatedExams based on the order of stored mock tests in decreasing order (highest to lowest)
+  const sortParam = (req.query.sort || req.query.sortBy || 'tests_desc').toLowerCase();
+  populatedExams.sort((a, b) => {
+    const testsA = Number(a.total_tests || 0);
+    const testsB = Number(b.total_tests || 0);
+    if (sortParam === 'tests_asc') {
+      if (testsA !== testsB) return testsA - testsB; // Increasing order (Low to High)
+    } else {
+      if (testsB !== testsA) return testsB - testsA; // Decreasing order (High to Low)
+    }
+    const attA = a.total_attempts || a.total_users || 0;
+    const attB = b.total_attempts || b.total_users || 0;
+    if (attB !== attA) return attB - attA;
+    return (a.order || 0) - (b.order || 0);
+  });
+
+  let finalExams = populatedExams;
+  let finalTotal = total;
+  if (req.query.has_mock_tests === 'true' || req.query.only_with_mock_tests === 'true') {
+    finalExams = populatedExams.filter((e) => Number(e.total_tests || 0) > 0);
+    finalTotal = finalExams.length;
+  }
+
   res.status(200).json({
     success: true,
-    data: populatedExams,
-    total,
+    data: finalExams,
+    total: finalTotal,
     page,
-    pages: Math.ceil(total / limit) || 1,
+    pages: Math.ceil(finalTotal / limit) || 1,
   });
 });
 
@@ -218,14 +236,14 @@ export const getExamById = asyncHandler(async (req, res) => {
     ? await Exam.findById(id).populate('category', 'name slug').populate('subjects', 'name slug').lean()
     : await Exam.findOne({ slug: id }).populate('category', 'name slug').populate('subjects', 'name slug').lean();
 
-  if (!exam) {
+  if (!exam || !canViewDoc(req, exam)) {
     throw new ApiError(404, 'Examination not found');
   }
 
   // Fetch all child MockTestSeries under this exam
   const childSeries = await MockTestSeries.find({
     examination: exam._id,
-    status: { $in: ['publish', 'published', 'Published'] },
+    status: getPublishedStatusFilter(),
   })
     .populate('category', 'name slug')
     .populate('subjects', 'name slug')
@@ -237,7 +255,7 @@ export const getExamById = asyncHandler(async (req, res) => {
   // Dynamic child tests calculation
   const allChildTests = await MockTest.find({
     series: { $in: seriesIds },
-    status: { $in: ['publish', 'published', 'Published'] },
+    status: getPublishedStatusFilter(),
   })
     .select('_id series is_paid is_free total_questions total_attempts')
     .lean();
@@ -291,6 +309,14 @@ export const getExamById = asyncHandler(async (req, res) => {
       total_questions: dynamicQuestions,
       total_users: dynamicUsers,
     };
+  });
+
+  // Sort child series by number of stored tests in decreasing order (highest to lowest)
+  populatedSeries.sort((a, b) => {
+    const tA = Number(a.total_tests || 0);
+    const tB = Number(b.total_tests || 0);
+    if (tB !== tA) return tB - tA;
+    return (a.order || 0) - (b.order || 0);
   });
 
   const totalTests = populatedSeries.reduce((acc, s) => acc + (s.total_tests || 0), 0);
@@ -351,6 +377,12 @@ export const createExam = asyncHandler(async (req, res) => {
   const highest = await Exam.findOne({ sql_id: { $ne: null } }).sort({ sql_id: -1 }).select('sql_id').lean();
   const nextSqlId = (highest?.sql_id || 0) + 1;
 
+  let assignedCode = req.body.exam_code ? parseInt(req.body.exam_code, 10) : null;
+  if (!assignedCode) {
+    const highestCodeDoc = await Exam.findOne({ exam_code: { $ne: null } }).sort({ exam_code: -1 }).select('exam_code').lean();
+    assignedCode = (highestCodeDoc?.exam_code || 0) + 1;
+  }
+
   let resolvedCatName = category_name || '';
   if (category && !resolvedCatName) {
     const cDoc = await Category.findById(category).select('name');
@@ -359,6 +391,7 @@ export const createExam = asyncHandler(async (req, res) => {
 
   const exam = await Exam.create({
     sql_id: nextSqlId,
+    exam_code: assignedCode,
     name: name.trim(),
     slug: cleanSlug,
     image: image ? image.trim() : '',
@@ -373,6 +406,9 @@ export const createExam = asyncHandler(async (req, res) => {
     description: description || '',
     top_description: top_description ? cleanHtmlContent(top_description) : '',
     bottom_description: bottom_description ? cleanHtmlContent(bottom_description) : '',
+    mcq_title: stripHtmlToPlainText(req.body.mcq_title || req.body.seo?.custom_h1 || ''),
+    mcq_title_hi: stripHtmlToPlainText(req.body.mcq_title_hi || req.body.seo_hi?.custom_h1 || ''),
+    description_hi: cleanHtmlContent(req.body.description_hi || ''),
     status: status || 'Published',
     is_featured: Boolean(is_featured),
     order: parseInt(order, 10) || 0,
@@ -381,9 +417,16 @@ export const createExam = asyncHandler(async (req, res) => {
     user_id: req.user?.sql_id || null,
     seo: {
       allow_indexing: seo?.allow_indexing !== undefined ? Boolean(seo.allow_indexing) : true,
+      custom_h1: stripHtmlToPlainText(seo?.custom_h1 || req.body.mcq_title || ''),
       meta_title: seo?.meta_title || name.trim(),
       meta_keywords: seo?.meta_keywords || '',
       meta_description: seo?.meta_description || description || '',
+    },
+    seo_hi: {
+      custom_h1: stripHtmlToPlainText(req.body.seo_hi?.custom_h1 || req.body.mcq_title_hi || ''),
+      meta_title: stripHtmlToPlainText(req.body.seo_hi?.meta_title || ''),
+      meta_keywords: stripHtmlToPlainText(req.body.seo_hi?.meta_keywords || ''),
+      meta_description: stripHtmlToPlainText(req.body.seo_hi?.meta_description || ''),
     },
   });
 
@@ -438,6 +481,9 @@ export const updateExam = asyncHandler(async (req, res) => {
   } = req.body;
 
   if (name !== undefined) exam.name = name.trim();
+  if (req.body.exam_code !== undefined) {
+    exam.exam_code = req.body.exam_code ? parseInt(req.body.exam_code, 10) : undefined;
+  }
   if (slug !== undefined) exam.slug = slugify(slug);
   if (image !== undefined) exam.image = image ? image.trim() : '';
   if (banner_image !== undefined) exam.banner_image = banner_image ? banner_image.trim() : '';
@@ -459,6 +505,9 @@ export const updateExam = asyncHandler(async (req, res) => {
   if (description !== undefined) exam.description = description;
   if (top_description !== undefined) exam.top_description = cleanHtmlContent(top_description);
   if (bottom_description !== undefined) exam.bottom_description = cleanHtmlContent(bottom_description);
+  if (req.body.description_hi !== undefined) exam.description_hi = cleanHtmlContent(req.body.description_hi);
+  if (req.body.mcq_title !== undefined) exam.mcq_title = stripHtmlToPlainText(req.body.mcq_title);
+  if (req.body.mcq_title_hi !== undefined) exam.mcq_title_hi = stripHtmlToPlainText(req.body.mcq_title_hi);
   if (status !== undefined) exam.status = status;
   if (is_featured !== undefined) exam.is_featured = Boolean(is_featured);
   if (order !== undefined) exam.order = parseInt(order, 10) || 0;
@@ -466,9 +515,19 @@ export const updateExam = asyncHandler(async (req, res) => {
   if (seo) {
     exam.seo = {
       allow_indexing: seo.allow_indexing !== undefined ? Boolean(seo.allow_indexing) : exam.seo?.allow_indexing ?? true,
-      meta_title: seo.meta_title !== undefined ? seo.meta_title : exam.seo?.meta_title ?? '',
-      meta_keywords: seo.meta_keywords !== undefined ? seo.meta_keywords : exam.seo?.meta_keywords ?? '',
-      meta_description: seo.meta_description !== undefined ? seo.meta_description : exam.seo?.meta_description ?? '',
+      custom_h1: seo.custom_h1 !== undefined ? stripHtmlToPlainText(seo.custom_h1) : (exam.mcq_title || exam.seo?.custom_h1 || ''),
+      meta_title: seo.meta_title !== undefined ? stripHtmlToPlainText(seo.meta_title) : exam.seo?.meta_title ?? '',
+      meta_keywords: seo.meta_keywords !== undefined ? stripHtmlToPlainText(seo.meta_keywords) : exam.seo?.meta_keywords ?? '',
+      meta_description: seo.meta_description !== undefined ? stripHtmlToPlainText(seo.meta_description) : exam.seo?.meta_description ?? '',
+    };
+  }
+
+  if (req.body.seo_hi) {
+    exam.seo_hi = {
+      custom_h1: req.body.seo_hi.custom_h1 !== undefined ? stripHtmlToPlainText(req.body.seo_hi.custom_h1) : (exam.mcq_title_hi || exam.seo_hi?.custom_h1 || ''),
+      meta_title: req.body.seo_hi.meta_title !== undefined ? stripHtmlToPlainText(req.body.seo_hi.meta_title) : exam.seo_hi?.meta_title ?? '',
+      meta_keywords: req.body.seo_hi.meta_keywords !== undefined ? stripHtmlToPlainText(req.body.seo_hi.meta_keywords) : exam.seo_hi?.meta_keywords ?? '',
+      meta_description: req.body.seo_hi.meta_description !== undefined ? stripHtmlToPlainText(req.body.seo_hi.meta_description) : exam.seo_hi?.meta_description ?? '',
     };
   }
 
@@ -518,4 +577,22 @@ export const bulkActionExams = asyncHandler(async (req, res) => {
   }
 
   throw new ApiError(400, 'Invalid bulk action');
+});
+
+export const syncExamCodes = asyncHandler(async (req, res) => {
+  const allExams = await Exam.find({}).sort({ sql_id: 1, createdAt: 1 });
+  let nextCode = 1;
+  let updatedCount = 0;
+  for (const ex of allExams) {
+    if (!ex.exam_code) {
+      while (allExams.some((e) => e.exam_code === nextCode)) {
+        nextCode++;
+      }
+      ex.exam_code = nextCode;
+      await ex.save();
+      nextCode++;
+      updatedCount++;
+    }
+  }
+  res.status(200).json(new ApiResponse(200, { updated: updatedCount }, 'Exam codes synchronized successfully'));
 });

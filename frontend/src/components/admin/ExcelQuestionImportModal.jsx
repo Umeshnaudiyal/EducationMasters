@@ -28,7 +28,13 @@ import {
 import { getAuthToken } from '@/utils/auth';
 import { toast } from '@/context/ToastContext';
 
-export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess }) {
+export default function ExcelQuestionImportModal({
+  isOpen,
+  onClose,
+  onSuccess,
+  initialSeriesId = '',
+  initialTestId = '',
+}) {
   const { data: session } = useSession();
   // File & parsing state
   const [file, setFile] = useState(null);
@@ -59,13 +65,28 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
   const [batchSubject, setBatchSubject] = useState('');
   const [batchTopic, setBatchTopic] = useState('');
   const [batchExaminations, setBatchExaminations] = useState([]);
-  const [batchMockTestSeries, setBatchMockTestSeries] = useState('');
-  const [batchMockTests, setBatchMockTests] = useState([]);
+  const [batchMockTestSeries, setBatchMockTestSeries] = useState(initialSeriesId || '');
+  const [batchMockTests, setBatchMockTests] = useState(initialTestId ? [initialTestId] : []);
   const [batchLanguage, setBatchLanguage] = useState('Hindi');
   const [batchLevel, setBatchLevel] = useState('Medium');
   const [batchStatus, setBatchStatus] = useState('Published');
   const [batchMarks, setBatchMarks] = useState(1);
   const [batchNegative, setBatchNegative] = useState(0);
+
+  // Multi-test sequential distribution & bilingual pairs state
+  const [sequentialDistribution, setSequentialDistribution] = useState(true);
+  const [bilingualPairs, setBilingualPairs] = useState(true);
+  const [questionsPerTest, setQuestionsPerTest] = useState(100);
+  const [forceImportAll, setForceImportAll] = useState(false);
+  const [resetTestQuestions, setResetTestQuestions] = useState(false);
+
+  // Pre-populate initialSeriesId & initialTestId when modal opens
+  useEffect(() => {
+    if (isOpen) {
+      if (initialSeriesId) setBatchMockTestSeries(initialSeriesId);
+      if (initialTestId) setBatchMockTests([initialTestId]);
+    }
+  }, [isOpen, initialSeriesId, initialTestId]);
 
   // Search filter for examinations checklist
   const [examSearch, setExamSearch] = useState('');
@@ -79,7 +100,7 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
         const [stRes, subRes, exRes, topRes, msRes] = await Promise.all([
           fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/states?all=true`),
           fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/subjects?limit=200`),
-          fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/exams?limit=200`),
+          fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/exams?all=true&limit=1000`),
           fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/topics?limit=300`),
           fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/mock-test-series?limit=200&status=all`),
         ]);
@@ -163,6 +184,9 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
         const data = await res.json();
         if (data.success) {
           setMockTestsList(data.data || []);
+          if (initialTestId) {
+            setBatchMockTests((prev) => (prev.includes(initialTestId) ? prev : [...prev, initialTestId]));
+          }
         }
       } catch (err) {
         console.error('Error fetching mock tests for series:', err);
@@ -172,13 +196,32 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
     };
 
     fetchTests();
-  }, [batchMockTestSeries]);
+  }, [batchMockTestSeries, initialTestId]);
 
   const toggleMockTestSelection = (testId) => {
     setBatchMockTests((prev) =>
       prev.includes(testId) ? prev.filter((id) => id !== testId) : [...prev, testId]
     );
   };
+
+  const selectAllTests = () => {
+    setBatchMockTests(mockTestsList.map((t) => t._id));
+  };
+
+  const clearAllTests = () => {
+    setBatchMockTests([]);
+  };
+
+  const selectedMockTestObjects = useMemo(() => {
+    return batchMockTests
+      .map((id) => mockTestsList.find((t) => String(t._id) === String(id)))
+      .filter(Boolean);
+  }, [batchMockTests, mockTestsList]);
+
+  const rowsPerTest = bilingualPairs
+    ? (Number(questionsPerTest) || 100) * 2
+    : (Number(questionsPerTest) || 100);
+  const totalCapacityRows = selectedMockTestObjects.length * rowsPerTest;
 
   // Toggle examination selection
   const toggleExamSelection = (examId) => {
@@ -204,7 +247,7 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
     .filter((e) => batchExaminations.includes(e._id))
     .map((e) => e.name);
 
-  // Download comprehensive Excel template with full guides & sample rows
+  // Download comprehensive multi-sheet Excel template with sample rows & stored exams directory
   const handleDownloadTemplate = () => {
     const headers = [
       'Question',
@@ -221,9 +264,11 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
       'District',
       'City',
       'Exam',
+      'Years',
       'Language',
       'Difficulty',
       'Explanation',
+      'Explanation Image',
       'Marks',
       'Negative Marks',
       'Status',
@@ -244,7 +289,8 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
         'Bihar',
         'Patna',
         'Patna',
-        'UPSC Civil Services, SSC CGL',
+        '1, 6', // Sample exam codes or names
+        '2018, 2021, 2024',
         'English',
         'Easy',
         'Dr. Rajendra Prasad served as the first President of India from 1950 to 1962.',
@@ -266,7 +312,8 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
         'Karnataka',
         'Bengaluru Urban',
         'Bengaluru',
-        'SSC CGL, Police',
+        '6, 8', // SSC CGL, Police codes or names
+        '2019, 2022',
         'Hindi',
         'Medium',
         'बेंगलुरु भारत का प्रमुख आईटी और सॉफ्टवेयर हब होने के कारण सिलिकॉन वैली कहलाता है।',
@@ -288,7 +335,8 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
         'Uttarakhand',
         'Dehradun',
         'Dehradun',
-        'UKPSC, Police',
+        '9, 8', // UKPSC, Police
+        '2016, 2020, 2023',
         'Hindi',
         'Easy',
         'उत्तराखंड (पूर्व नाम उत्तरांचल) 9 नवंबर 2000 को भारत के 27वें राज्य के रूप में गठित हुआ था।',
@@ -310,7 +358,8 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
         '',
         '',
         '',
-        'UPSC Civil Services, UKPSC',
+        '2, 9', // IAS, UKPSC
+        '2015, 2019, 2023',
         'English',
         'Medium',
         'Dr. B.R. Ambedkar called Article 32 the "Heart and Soul of the Constitution".',
@@ -319,29 +368,30 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
         'Published',
       ],
       [
-        'हिमाचल प्रदेश की शीतकालीन राजधानी कौन सी है?',
-        'शिमला',
-        'धर्मशाला',
-        'मंडी',
-        'कुल्लू',
+        'Example using Exam Names directly (Both numeric codes and exam names are supported):',
+        'Option 1',
+        'Option 2',
+        'Option 3',
+        'Option 4',
         '',
         '',
-        'B',
+        'A',
         'General Knowledge',
-        'Capitals',
-        'Himachal Pradesh',
-        'Kangra',
-        'Dharamshala',
-        'Police',
+        'General',
+        '',
+        '',
+        '',
+        'SSC, Railway',
+        '2021, 2024',
         'Hindi',
-        'Easy',
-        'धर्मशाला हिमाचल प्रदेश की दूसरी (शीतकालीन) राजधानी है।',
+        'Medium',
+        'You can write either numeric exam codes (1, 6) or exam names (SSC, Railway). See Stored_Exams_Reference sheet for all exam codes!',
         '1',
         '0',
         'Published',
       ],
       [
-        'Example of minimal question (Omitted fields will automatically inherit Batch Defaults selected in the import modal):',
+        'Example of minimal question (Omitted fields will automatically inherit Batch Defaults selected in the modal):',
         'First Option Text',
         'Second Option Text',
         'Third Option Text',
@@ -357,17 +407,18 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
         '',
         '',
         '',
-        'Missing metadata columns in Excel will inherit your selected Batch Defaults!',
+        '',
+        'Missing metadata columns will inherit your selected Batch Defaults!',
         '',
         '',
         '',
       ],
     ];
 
-    const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
+    const wsQuestions = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
 
-    // Set column widths
-    ws['!cols'] = [
+    // Set column widths for Questions sheet
+    wsQuestions['!cols'] = [
       { wch: 45 }, // Question
       { wch: 25 }, // Option A
       { wch: 25 }, // Option B
@@ -382,17 +433,173 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
       { wch: 20 }, // District
       { wch: 18 }, // City
       { wch: 26 }, // Exam
+      { wch: 20 }, // Years
       { wch: 14 }, // Language
       { wch: 14 }, // Difficulty
       { wch: 45 }, // Explanation
+      { wch: 35 }, // Explanation Image
       { wch: 10 }, // Marks
       { wch: 15 }, // Negative Marks
       { wch: 12 }, // Status
     ];
 
+    // Sheet 2: Stored Exams Reference
+    const examHeaders = [
+      'Exam Code',
+      'Exam Name',
+      'Exam Slug',
+      'Category',
+      'Usage Example in "Exam" column',
+      'Quick Instructions',
+    ];
+
+    const examRows = (examsList && examsList.length > 0 ? examsList : []).map((e, idx) => {
+      const code = e.exam_code || e.sql_id || (idx + 1);
+      const catName = e.category?.name || e.category_name || 'General';
+      return [
+        code,
+        e.name || '',
+        e.slug || '',
+        catName,
+        `${code}`,
+        `Enter "${code}" or "${e.name}" in Exam column. For multiple: "${code}, 2"`,
+      ];
+    });
+
+    const wsExams = XLSX.utils.aoa_to_sheet([examHeaders, ...examRows]);
+    wsExams['!cols'] = [
+      { wch: 12 }, // Exam Code
+      { wch: 35 }, // Exam Name
+      { wch: 28 }, // Slug
+      { wch: 24 }, // Category
+      { wch: 30 }, // Usage Example
+      { wch: 60 }, // Instructions
+    ];
+
+    // Sheet 3: Stored Subjects Reference with Integer Codes & Closer Match Capabilities
+    const subjectHeaders = [
+      'Subject Code',
+      'Subject Name',
+      'Subject Slug',
+      'Usage Example in "Subject" column',
+      'Closer Match Support (Synonyms / Fuzzy)',
+    ];
+
+    const subjectRows = (subjectsList && subjectsList.length > 0 ? subjectsList : []).map((s, idx) => {
+      const code = s.subject_code || s.sql_id || idx + 1;
+      return [
+        code,
+        s.name || '',
+        s.slug || '',
+        `Enter "${code}" or "${s.name}"`,
+        `Supports Code (${code}), synonyms, abbreviations & similar variants`,
+      ];
+    });
+
+    const wsSubjects = XLSX.utils.aoa_to_sheet([subjectHeaders, ...subjectRows]);
+    wsSubjects['!cols'] = [
+      { wch: 14 }, // Subject Code
+      { wch: 35 }, // Subject Name
+      { wch: 28 }, // Slug
+      { wch: 35 }, // Usage Example
+      { wch: 60 }, // Closer Match
+    ];
+
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Questions');
-    XLSX.writeFile(wb, 'EducationMasters_MCQ_Import_Template.xlsx');
+    XLSX.utils.book_append_sheet(wb, wsQuestions, 'Questions_Template');
+    XLSX.utils.book_append_sheet(wb, wsExams, 'Stored_Exams_Reference');
+    XLSX.utils.book_append_sheet(wb, wsSubjects, 'Stored_Subjects_Reference');
+    XLSX.writeFile(wb, 'EducationMasters_MCQ_Import_Template_With_Exams_And_Subjects.xlsx');
+    toast.success('Downloaded Excel template with Questions, Stored Exams & Stored Subjects sheets!');
+  };
+
+  // Download standalone Stored Subjects Directory (.xlsx)
+  const handleDownloadStoredSubjects = () => {
+    if (!subjectsList || subjectsList.length === 0) {
+      toast.error('Subjects list is still loading or empty.');
+      return;
+    }
+
+    const headers = [
+      'Subject Code',
+      'Subject Name',
+      'Subject Slug',
+      'Usage Example in "Subject" Column',
+      'Closer Match Notes',
+    ];
+
+    const rows = subjectsList.map((s, idx) => {
+      const code = s.subject_code || s.sql_id || idx + 1;
+      return [
+        code,
+        s.name || '',
+        s.slug || '',
+        `Enter "${code}" or "${s.name}"`,
+        'Accepts integer code, full name, abbreviations (e.g. GK, Math) and similar variants',
+      ];
+    });
+
+    const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    ws['!cols'] = [
+      { wch: 14 },
+      { wch: 35 },
+      { wch: 28 },
+      { wch: 35 },
+      { wch: 65 },
+    ];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Stored_Subjects_List');
+    XLSX.writeFile(wb, `EducationMasters_Stored_Subjects_List_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    toast.success(`Exported ${subjectsList.length} stored subjects with codes successfully!`);
+  };
+
+  // Download standalone Stored Exams Directory (.xlsx)
+  const handleDownloadStoredExams = () => {
+    if (!examsList || examsList.length === 0) {
+      toast.error('Exams list is still loading or empty.');
+      return;
+    }
+
+    const examHeaders = [
+      'Exam Code',
+      'Exam Name',
+      'Exam Slug',
+      'Category',
+      'Total Series',
+      'Total Tests',
+      'Usage in Import (Example)',
+    ];
+
+    const examRows = examsList.map((e, idx) => {
+      const code = e.exam_code || e.sql_id || (idx + 1);
+      const catName = e.category?.name || e.category_name || 'General';
+      return [
+        code,
+        e.name || '',
+        e.slug || '',
+        catName,
+        e.total_series || 0,
+        e.total_tests || 0,
+        `Enter "${code}" in Exam column`,
+      ];
+    });
+
+    const ws = XLSX.utils.aoa_to_sheet([examHeaders, ...examRows]);
+    ws['!cols'] = [
+      { wch: 12 },
+      { wch: 35 },
+      { wch: 28 },
+      { wch: 24 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 35 },
+    ];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Stored_Exams_List');
+    XLSX.writeFile(wb, `EducationMasters_Stored_Exams_List_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    toast.success(`Exported ${examsList.length} stored exams with integer codes successfully!`);
   };
 
   // Parse dropped or selected file
@@ -429,81 +636,81 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
           const normalized = data.map((row) => ({
             content: String(
               row.Question ||
-                row.question ||
-                row['Question Text'] ||
-                row['question text'] ||
-                row.Content ||
-                row.content ||
-                ''
+              row.question ||
+              row['Question Text'] ||
+              row['question text'] ||
+              row.Content ||
+              row.content ||
+              ''
             ).trim(),
             option_a: String(
               row['Option A'] ||
-                row['Option 1'] ||
-                row.option_a ||
-                row.option1 ||
-                row.OptionA ||
-                row.Option1 ||
-                row.A ||
-                ''
+              row['Option 1'] ||
+              row.option_a ||
+              row.option1 ||
+              row.OptionA ||
+              row.Option1 ||
+              row.A ||
+              ''
             ).trim(),
             option_b: String(
               row['Option B'] ||
-                row['Option 2'] ||
-                row.option_b ||
-                row.option2 ||
-                row.OptionB ||
-                row.Option2 ||
-                row.B ||
-                ''
+              row['Option 2'] ||
+              row.option_b ||
+              row.option2 ||
+              row.OptionB ||
+              row.Option2 ||
+              row.B ||
+              ''
             ).trim(),
             option_c: String(
               row['Option C'] ||
-                row['Option 3'] ||
-                row.option_c ||
-                row.option3 ||
-                row.OptionC ||
-                row.Option3 ||
-                row.C ||
-                ''
+              row['Option 3'] ||
+              row.option_c ||
+              row.option3 ||
+              row.OptionC ||
+              row.Option3 ||
+              row.C ||
+              ''
             ).trim(),
             option_d: String(
               row['Option D'] ||
-                row['Option 4'] ||
-                row.option_d ||
-                row.option4 ||
-                row.OptionD ||
-                row.Option4 ||
-                row.D ||
-                ''
+              row['Option 4'] ||
+              row.option_d ||
+              row.option4 ||
+              row.OptionD ||
+              row.Option4 ||
+              row.D ||
+              ''
             ).trim(),
             option_e: String(
               row['Option E'] ||
-                row['Option 5'] ||
-                row.option_e ||
-                row.option5 ||
-                row.OptionE ||
-                row.Option5 ||
-                row.E ||
-                ''
+              row['Option 5'] ||
+              row.option_e ||
+              row.option5 ||
+              row.OptionE ||
+              row.Option5 ||
+              row.E ||
+              ''
             ).trim(),
             option_f: String(
               row['Option F'] ||
-                row['Option 6'] ||
-                row.option_f ||
-                row.option6 ||
-                row.OptionF ||
-                row.Option6 ||
-                row.F ||
-                ''
+              row['Option 6'] ||
+              row.option_f ||
+              row.option6 ||
+              row.OptionF ||
+              row.Option6 ||
+              row.F ||
+              ''
             ).trim(),
             correct_answer: String(
               row['Correct Answer'] ||
-                row['correct answer'] ||
-                row.CorrectAnswer ||
-                row.Answer ||
-                row.answer ||
-                row.correct_answer ||
-                'A'
+              row['correct answer'] ||
+              row.CorrectAnswer ||
+              row.Answer ||
+              row.answer ||
+              row.correct_answer ||
+              'A'
             ).trim(),
             subject: String(row.Subject || row.subject || '').trim(),
             topic: String(row.Topic || row.topic || '').trim(),
@@ -512,28 +719,47 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
             city: String(row.City || row.city || row.Location || row.location || '').trim(),
             exam: String(
               row.Exam ||
-                row.exam ||
-                row.Examination ||
-                row.examination ||
-                row.Examinations ||
-                row.examinations ||
-                ''
+              row.exam ||
+              row.Examination ||
+              row.examination ||
+              row.Examinations ||
+              row.examinations ||
+              ''
+            ).trim(),
+            years: String(
+              row.Years ||
+              row.years ||
+              row.Year ||
+              row.year ||
+              row['Previous Years'] ||
+              row['previous years'] ||
+              row.Appearances ||
+              row.appearances ||
+              ''
             ).trim(),
             language: String(row.Language || row.language || '').trim(),
             level: String(
               row.Difficulty ||
-                row.difficulty ||
-                row.Level ||
-                row.level ||
-                ''
+              row.difficulty ||
+              row.Level ||
+              row.level ||
+              ''
             ).trim(),
             ans_info: String(
               row.Explanation ||
-                row.explanation ||
-                row.ans_info ||
-                row.Solution ||
-                row.solution ||
-                ''
+              row.explanation ||
+              row.ans_info ||
+              row.Solution ||
+              row.solution ||
+              ''
+            ).trim(),
+            ans_info_image: String(
+              row['Explanation Image'] ||
+              row.explanation_image ||
+              row['Solution Image'] ||
+              row.solution_image ||
+              row.ans_info_image ||
+              ''
             ).trim(),
             marks: row.Marks || row.marks || '',
             negative: row['Negative Marks'] || row.negative || '',
@@ -590,6 +816,13 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
         examination_names: selectedExamNames,
         mock_test_series: batchMockTestSeries ? [batchMockTestSeries] : [],
         mock_tests: batchMockTests,
+        sequential_distribution: sequentialDistribution,
+        bilingual_pairs: bilingualPairs,
+        questions_per_test: Number(questionsPerTest) || 100,
+        force_insert: forceImportAll,
+        allow_duplicates: forceImportAll,
+        skip_duplicate_check: forceImportAll,
+        reset_test_questions: resetTestQuestions,
         language: batchLanguage,
         level: batchLevel,
         status: batchStatus,
@@ -616,12 +849,22 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
 
       if (res.ok && data.success) {
         setImportSummary(data);
-        const successMsg = data.message || `Successfully imported ${data.imported} questions!`;
+        const dupCount = data.duplicates_count ?? data.duplicates?.length ?? 0;
+        const onlyDuplicates = (data.imported || 0) === 0 && dupCount > 0;
+        const successMsg =
+          data.message ||
+          (onlyDuplicates
+            ? `0 new duplicates added — ${dupCount} existing questions matched & updated with your additional fields.`
+            : `Successfully imported ${data.imported} questions!`);
         setStatusMessage({
-          type: 'success',
+          type: onlyDuplicates ? 'warning' : 'success',
           text: successMsg,
         });
-        toast.success(successMsg, { title: 'Import Successful' });
+        if (onlyDuplicates) {
+          toast.info(successMsg, { title: 'Existing Questions Updated' });
+        } else {
+          toast.success(successMsg, { title: 'Import Successful' });
+        }
         if (onSuccess) onSuccess();
       } else {
         const errMsg = data.message || 'Error occurred during questions bulk import.';
@@ -649,6 +892,7 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
     setParsedRows([]);
     setStatusMessage(null);
     setImportSummary(null);
+    setForceImportAll(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -656,7 +900,7 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="relative w-full max-w-5xl bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="relative w-full max-w-7xl bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50 shrink-0">
           <div className="flex items-center gap-3">
@@ -683,10 +927,28 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
               type="button"
               onClick={handleDownloadTemplate}
               className="px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 hover:border-emerald-400 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
-              title="Download pre-formatted Excel spreadsheet template with examples"
+              title="Download pre-formatted Excel template with sample MCQs, Stored Exams Reference, and Stored Subjects Reference"
             >
               <Download size={13} />
               <span>Download Excel Template</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadStoredSubjects}
+              className="px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 hover:border-emerald-400 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
+              title="Download full directory of stored subjects with their allocated codes (.xlsx)"
+            >
+              <BookOpen size={13} />
+              <span>Download Stored Subjects (.xlsx)</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadStoredExams}
+              className="px-3 py-1.5 bg-white hover:bg-blue-50 text-[#2271b1] border border-blue-300 hover:border-blue-400 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
+              title="Download full directory of stored exams with their allocated integer codes (.xlsx)"
+            >
+              <FileSpreadsheet size={13} />
+              <span>Download Stored Exams (.xlsx)</span>
             </button>
             <button
               type="button"
@@ -706,11 +968,15 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
               className={`p-3.5 rounded-lg border flex items-start gap-2.5 ${
                 statusMessage.type === 'error'
                   ? 'bg-rose-50 border-rose-300 text-rose-800'
-                  : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : statusMessage.type === 'warning'
+                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-800'
               }`}
             >
               {statusMessage.type === 'error' ? (
                 <AlertCircle size={16} className="shrink-0 text-rose-600 mt-0.5" />
+              ) : statusMessage.type === 'warning' ? (
+                <AlertCircle size={16} className="shrink-0 text-amber-600 mt-0.5" />
               ) : (
                 <CheckCircle2 size={16} className="shrink-0 text-emerald-600 mt-0.5" />
               )}
@@ -827,7 +1093,9 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                       <tr className="hover:bg-slate-50">
                         <td className="p-2.5 font-bold text-slate-900">Subject</td>
                         <td className="p-2.5"><span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700">Optional</span></td>
-                        <td className="p-2.5 text-slate-600">Subject name (e.g. History, Polity, General Knowledge, Uttarakhand GK).</td>
+                        <td className="p-2.5 text-slate-600">
+                          <strong>Subject Code</strong> (e.g. <code className="bg-slate-100 px-1 py-0.5 rounded font-bold text-blue-700">1, 2</code>) OR <strong>Subject Name / Variant</strong>. Features intelligent closer-comparison matching (e.g. <em>&quot;Indian History&quot;</em> &rarr; History, <em>&quot;GK&quot;</em> &rarr; General Knowledge, <em>&quot;Maths&quot;</em> &rarr; Mathematics, abbreviations &amp; fuzzy typo tolerance).
+                        </td>
                         <td className="p-2.5 text-emerald-700 font-medium">Selected Batch Subject</td>
                       </tr>
                       <tr className="hover:bg-slate-50">
@@ -851,8 +1119,14 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                       <tr className="hover:bg-slate-50">
                         <td className="p-2.5 font-bold text-slate-900">Exam / Examinations</td>
                         <td className="p-2.5"><span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700">Optional</span></td>
-                        <td className="p-2.5 text-slate-600">Target exam name(s). Supports multiple comma-separated exams (e.g. <code className="bg-slate-100 px-1 py-0.5 rounded font-mono">UKPSC, Police, SSC CGL</code>).</td>
+                        <td className="p-2.5 text-slate-600">Target exam name(s) or numeric codes. Supports multiple comma-separated codes or names (e.g. <code className="bg-slate-100 px-1 py-0.5 rounded font-mono font-bold text-blue-700">1, 3, 5</code> or <code className="bg-slate-100 px-1 py-0.5 rounded font-mono">UKPSC, Police, SSC CGL</code>).</td>
                         <td className="p-2.5 text-emerald-700 font-medium">Selected Batch Examinations</td>
+                      </tr>
+                      <tr className="hover:bg-slate-50">
+                        <td className="p-2.5 font-bold text-slate-900">Years / Previous Years</td>
+                        <td className="p-2.5"><span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700">Optional</span></td>
+                        <td className="p-2.5 text-slate-600">Comma-separated exam years (e.g. <code className="bg-slate-100 px-1 py-0.5 rounded font-mono font-bold text-amber-700">2019, 2021, 2024</code>). Tracks repeat frequency across previous papers.</td>
+                        <td className="p-2.5 text-slate-500">Omitted if blank</td>
                       </tr>
                       <tr className="hover:bg-slate-50">
                         <td className="p-2.5 font-bold text-slate-900">Language</td>
@@ -967,11 +1241,22 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
 
                 {/* Subject & Topic Box */}
                 <div className="border border-slate-200 rounded-lg p-3.5 bg-slate-50/40 space-y-3">
-                  <div className="flex items-center gap-1.5 pb-2 border-b border-slate-200">
-                    <BookOpen size={14} className="text-[#2271b1]" />
-                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                      Subject & Topic Defaults
-                    </span>
+                  <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                    <div className="flex items-center gap-1.5">
+                      <BookOpen size={14} className="text-[#2271b1]" />
+                      <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                        Subject &amp; Topic Defaults
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDownloadStoredSubjects}
+                      className="text-[10px] text-emerald-700 hover:underline cursor-pointer font-bold inline-flex items-center gap-1"
+                      title="Download full stored subjects list with codes in Excel (.xlsx)"
+                    >
+                      <Download size={10} />
+                      <span>Download Subject Codes (.xlsx)</span>
+                    </button>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -988,11 +1273,14 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] outline-hidden text-slate-800"
                       >
                         <option value="">None (Use Excel per row)</option>
-                        {subjectsList.map((sub) => (
-                          <option key={sub._id} value={sub._id}>
-                            {sub.name}
-                          </option>
-                        ))}
+                        {subjectsList.map((sub, sIdx) => {
+                          const code = sub.subject_code || sub.sql_id || sIdx + 1;
+                          return (
+                            <option key={sub._id} value={sub._id}>
+                              {sub.name} (Code: #{code})
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
 
@@ -1029,6 +1317,15 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleDownloadStoredExams}
+                        className="text-[10px] text-[#2271b1] hover:underline cursor-pointer font-bold inline-flex items-center gap-1 mr-1"
+                        title="Download full stored exams list with integer codes in Excel (.xlsx)"
+                      >
+                        <Download size={10} />
+                        <span>Download List (.xlsx)</span>
+                      </button>
                       <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 border border-blue-200">
                         {batchExaminations.length} selected
                       </span>
@@ -1071,11 +1368,10 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                         return (
                           <label
                             key={ex._id}
-                            className={`flex items-center gap-2 px-2 py-1 rounded-md cursor-pointer transition-colors ${
-                              isChecked
-                                ? 'bg-blue-50/80 font-bold text-[#2271b1]'
-                                : 'hover:bg-slate-50 text-slate-700'
-                            }`}
+                            className={`flex items-center gap-2 px-2 py-1 rounded-md cursor-pointer transition-colors ${isChecked
+                              ? 'bg-blue-50/80 font-bold text-[#2271b1]'
+                              : 'hover:bg-slate-50 text-slate-700'
+                              }`}
                           >
                             <input
                               type="checkbox"
@@ -1084,6 +1380,9 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                               className="rounded border-slate-300 text-[#2271b1] focus:ring-[#2271b1]"
                             />
                             <span className="text-[11px] truncate">{ex.name}</span>
+                            <span className="ml-auto text-[10px] text-[#2271b1] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded font-mono font-bold shrink-0">
+                              #{ex.exam_code || ex.sql_id}
+                            </span>
                           </label>
                         );
                       })
@@ -1117,7 +1416,7 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                         onChange={(e) => setBatchMockTestSeries(e.target.value)}
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:border-indigo-500 outline-hidden text-slate-800 font-medium"
                       >
-                        <option value="">None (Don't auto-assign to mock tests)</option>
+                        <option value="">None (Do not auto-assign to mock tests)</option>
                         {mockSeriesList.map((ser) => (
                           <option key={ser._id} value={ser._id}>
                             {ser.title} {ser.examination_name ? `(${ser.examination_name})` : ''}
@@ -1127,10 +1426,31 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                     </div>
 
                     {batchMockTestSeries && (
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                          Allocate to Child Test(s)
-                        </label>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-bold text-slate-700">
+                            Allocate to Child Test(s) ({batchMockTests.length} selected)
+                          </label>
+                          {mockTestsList.length > 0 && (
+                            <div className="flex items-center gap-1.5 text-[10px]">
+                              <button
+                                type="button"
+                                onClick={selectAllTests}
+                                className="text-indigo-600 hover:text-indigo-800 font-bold underline cursor-pointer"
+                              >
+                                Select All ({mockTestsList.length})
+                              </button>
+                              <span className="text-slate-300">|</span>
+                              <button
+                                type="button"
+                                onClick={clearAllTests}
+                                className="text-slate-500 hover:text-slate-700 cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            </div>
+                          )}
+                        </div>
 
                         {loadingTests ? (
                           <div className="py-2 text-center text-slate-400 text-xs flex items-center justify-center gap-1.5">
@@ -1142,15 +1462,16 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                             No child tests created under this series yet.
                           </div>
                         ) : (
-                          <div className="max-h-28 overflow-y-auto custom-scrollbar border border-slate-200 rounded-lg p-1.5 space-y-1 bg-white">
-                            {mockTestsList.map((t) => {
+                          <div className="max-h-36 overflow-y-auto custom-scrollbar border border-slate-200 rounded-lg p-1.5 space-y-1 bg-white">
+                            {mockTestsList.map((t, idx) => {
                               const isChecked = batchMockTests.includes(t._id);
+                              const qCount = Array.isArray(t.questions) ? t.questions.length : (t.total_questions || 0);
+                              const targetQ = t.target_questions || 100;
                               return (
                                 <label
                                   key={t._id}
-                                  className={`flex items-center gap-2 px-2 py-1 rounded cursor-pointer transition-colors ${
-                                    isChecked ? 'bg-indigo-50/80 font-bold text-indigo-900' : 'hover:bg-slate-50 text-slate-700'
-                                  }`}
+                                  className={`flex items-center gap-2 px-2 py-1.5 rounded cursor-pointer transition-colors ${isChecked ? 'bg-indigo-50/90 font-bold text-indigo-950 border border-indigo-200' : 'hover:bg-slate-50 text-slate-700'
+                                    }`}
                                 >
                                   <input
                                     type="checkbox"
@@ -1158,13 +1479,143 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                                     onChange={() => toggleMockTestSelection(t._id)}
                                     className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                                   />
+                                  <span className="text-[10px] text-slate-400 font-mono w-4">{idx + 1}.</span>
                                   <span className="text-[11px] truncate flex-1">{t.title}</span>
-                                  <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${t.is_paid ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                                  <span className="text-[9.5px] font-medium text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200/60">
+                                    {qCount} / {targetQ} Qs
+                                  </span>
+                                  <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${t.is_paid ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
                                     {t.is_paid ? 'PAID' : 'FREE'}
                                   </span>
                                 </label>
                               );
                             })}
+                          </div>
+                        )}
+
+                        {/* Sequential Distribution & Bilingual Pairs Config */}
+                        {batchMockTests.length > 0 && (
+                          <div className="bg-indigo-50/80 border border-indigo-200 rounded-lg p-2.5 space-y-2 mt-2">
+                            <div className="flex items-center justify-between">
+                              <label className="flex items-center gap-1.5 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={sequentialDistribution}
+                                  onChange={(e) => setSequentialDistribution(e.target.checked)}
+                                  className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                                />
+                                <span className="text-[11px] font-bold text-indigo-950">
+                                  Sequential Multi-Test Distribution
+                                </span>
+                              </label>
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 bg-indigo-200/80 text-indigo-900 rounded">
+                                {batchMockTests.length} tests in order
+                              </span>
+                            </div>
+
+                            {sequentialDistribution && (
+                              <div className="space-y-2 pt-1 border-t border-indigo-200/60">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <div>
+                                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
+                                      Logical Questions per Test
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      value={questionsPerTest}
+                                      onChange={(e) => setQuestionsPerTest(Math.max(1, Number(e.target.value) || 1))}
+                                      className="w-full px-2 py-1 text-xs bg-white border border-indigo-300 rounded font-semibold text-slate-800 focus:outline-none focus:border-indigo-600"
+                                    />
+                                    <span className="text-[9px] text-indigo-700 block mt-0.5 font-medium">
+                                      {bilingualPairs
+                                        ? `= ${questionsPerTest * 2} rows per test (100 EN + 100 HI)`
+                                        : `= ${questionsPerTest} rows per test`}
+                                    </span>
+                                  </div>
+
+                                  <div>
+                                    <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
+                                      Question Pairing Mode
+                                    </label>
+                                    <label className="flex items-center gap-1.5 p-1 bg-white border border-indigo-300 rounded cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={bilingualPairs}
+                                        onChange={(e) => setBilingualPairs(e.target.checked)}
+                                        className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                                      />
+                                      <span className="text-[10px] font-semibold text-slate-800">
+                                        Bilingual (1 EN + 1 HI pair)
+                                      </span>
+                                    </label>
+                                    <span className="text-[9px] text-slate-500 block mt-0.5">
+                                      Alternating or separate pools: 100 English + 100 Hindi per test
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {/* Reset / Clear Overwrite Control */}
+                                <div className="space-y-1.5 pt-1.5 border-t border-indigo-200/60">
+                                  <label className="flex items-start gap-2 p-1.5 bg-amber-50/80 border border-amber-200 rounded cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={resetTestQuestions}
+                                      onChange={(e) => setResetTestQuestions(e.target.checked)}
+                                      className="rounded border-amber-300 text-amber-600 focus:ring-amber-500 mt-0.5"
+                                    />
+                                    <div className="text-[10px]">
+                                      <span className="font-bold text-amber-950 block">
+                                        Reset / Clear Existing Questions in Selected Tests Before Importing
+                                      </span>
+                                      <span className="text-amber-700 text-[9px] block">
+                                        Replaces old uneven allocations so every test gets a clean fresh 200 questions (100 English + 100 Hindi).
+                                      </span>
+                                    </div>
+                                  </label>
+                                </div>
+
+                                {/* Live Allocation Plan Preview */}
+                                <div className="bg-white p-2 rounded border border-indigo-200 text-[10px] space-y-1">
+                                  <div className="flex items-center justify-between font-bold text-slate-800">
+                                    <span>Allocation Plan Breakdown:</span>
+                                    <span className="text-indigo-700">
+                                      Capacity: {totalCapacityRows} Rows ({selectedMockTestObjects.length} Tests)
+                                    </span>
+                                  </div>
+
+                                  <div className="max-h-24 overflow-y-auto custom-scrollbar space-y-0.5 font-mono text-[9.5px]">
+                                    {selectedMockTestObjects.map((t, idx) => {
+                                      const startRow = idx * rowsPerTest + 1;
+                                      const endRow = (idx + 1) * rowsPerTest;
+                                      return (
+                                        <div key={t._id} className="flex items-center justify-between bg-slate-50 px-1.5 py-0.5 rounded text-slate-700">
+                                          <span className="truncate max-w-[180px] font-sans font-medium text-slate-900">
+                                            {idx + 1}. {t.title}
+                                          </span>
+                                          <span className="text-indigo-800 font-bold">
+                                            Rows {startRow}–{endRow} ({bilingualPairs ? `${questionsPerTest} EN + ${questionsPerTest} HI` : `${questionsPerTest} Qs`})
+                                          </span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+
+                                  {parsedRows.length > 0 && (
+                                    <div className="pt-1 border-t border-slate-100 flex items-center justify-between font-sans">
+                                      <span className="font-semibold text-slate-700">
+                                        Uploaded: {parsedRows.length} rows
+                                      </span>
+                                      <span className={parsedRows.length <= totalCapacityRows ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>
+                                        {parsedRows.length <= totalCapacityRows
+                                          ? `✓ Fits inside capacity (${totalCapacityRows - parsedRows.length} spare slots)`
+                                          : `⚠️ ${parsedRows.length - totalCapacityRows} excess rows go to Bank only`}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1250,6 +1701,30 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                         />
                       </div>
                     </div>
+                  </div>
+
+                  {/* Universal Duplicate Validator Control */}
+                  <div className={`p-2 rounded border transition-colors ${forceImportAll ? 'bg-amber-50 border-amber-300' : 'bg-emerald-50/70 border-emerald-200'}`}>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={forceImportAll}
+                        onChange={(e) => setForceImportAll(e.target.checked)}
+                        className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 mt-0.5"
+                      />
+                      <div className="text-[10.5px] leading-snug">
+                        <span className={`font-bold block ${forceImportAll ? 'text-amber-950' : 'text-emerald-950'}`}>
+                          {forceImportAll
+                            ? 'Duplicate Validator Bypassed (Duplicates Will Be Inserted Twice)'
+                            : 'Bypass Duplicate Question Validator (Active by Default)'}
+                        </span>
+                        <span className={`text-[9.5px] block ${forceImportAll ? 'text-amber-800' : 'text-emerald-700'}`}>
+                          {forceImportAll
+                            ? 'Uncheck this to skip 92%+ similar duplicates and automatically update existing questions instead.'
+                            : 'Leave unchecked to detect 92%+ similar duplicates (in DB & within this sheet), block duplicate inserts, and link filters to existing questions.'}
+                        </span>
+                      </div>
+                    </label>
                   </div>
                 </div>
               </div>
@@ -1355,9 +1830,8 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                           const resolvedState =
                             row.state ||
                             (selectedStateObj
-                              ? `${selectedStateObj.name}${
-                                  selectedDistrictObj ? ` (${selectedDistrictObj.name})` : ''
-                                }`
+                              ? `${selectedStateObj.name}${selectedDistrictObj ? ` (${selectedDistrictObj.name})` : ''
+                              }`
                               : row.city || batchCity || '—');
                           const resolvedExams =
                             row.exam ||
@@ -1426,6 +1900,48 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                 </div>
               )}
 
+              {/* Sequential Test Allocation Summary */}
+              {importSummary?.sequential_summary && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-emerald-950 flex items-center gap-1.5 text-xs">
+                      <CheckCircle2 size={15} className="text-emerald-600" />
+                      Sequential Multi-Test Allocation Results
+                    </span>
+                    <span className="text-[10px] font-bold bg-emerald-200 text-emerald-900 px-2 py-0.5 rounded-full">
+                      {importSummary.sequential_summary.length} Mock Tests Updated
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {importSummary.sequential_summary.map((ts, i) => (
+                      <div
+                        key={ts.id || i}
+                        className="bg-white p-2.5 rounded-md border border-emerald-200/80 flex items-center justify-between text-xs"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-slate-400 text-[11px]">{i + 1}.</span>
+                          <span className="font-bold text-slate-800">{ts.title}</span>
+                          {ts.is_bilingual && (
+                            <span className="text-[9.5px] font-bold px-1.5 py-0.2 bg-blue-100 text-blue-800 rounded">
+                              Bilingual
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-emerald-700 font-bold">
+                            +{ts.allocated_this_import} questions allocated
+                          </span>
+                          <span className="text-slate-300">|</span>
+                          <span className="text-slate-600 font-medium text-[11px]">
+                            Total in test: <strong>{ts.total_questions}</strong> / {ts.target_capacity}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Import Errors Log */}
               {importSummary?.errors?.length > 0 && (
                 <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg space-y-1">
@@ -1436,6 +1952,55 @@ export default function ExcelQuestionImportModal({ isOpen, onClose, onSuccess })
                     {importSummary.errors.map((err, i) => (
                       <div key={i}>
                         Row {err.row}: {err.error}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Duplicates Redundancy & Merge Log (92%+ Similarity Detection) */}
+              {importSummary?.duplicates?.length > 0 && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-amber-900 flex items-center gap-1.5">
+                      <span>🔄</span> Duplicate Questions Matched &amp; Updated ({importSummary.duplicates.length}):
+                    </span>
+                    <span className="text-[10px] font-bold bg-amber-200 text-amber-900 px-2 py-0.5 rounded-full">
+                      92%+ Similarity Filter
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-amber-800">
+                    These rows matched existing or earlier questions in this batch (&ge;92% similarity). Duplicate copies were skipped and any additional fields were merged onto the matched questions:
+                  </p>
+                  <div className="max-h-36 overflow-y-auto custom-scrollbar space-y-1.5 text-[11px] text-amber-900">
+                    {importSummary.duplicates.map((dup, i) => (
+                      <div key={i} className="bg-white/80 p-2 rounded border border-amber-200/60 space-y-1">
+                        <div className="flex items-center justify-between font-bold gap-2">
+                          <span className="flex items-center gap-1.5 flex-wrap">
+                            <span>Row {dup.row}: {dup.similarity}% Duplicate</span>
+                            {dup.allocated_to_test && (
+                              <span className="text-[9.5px] font-bold px-1.5 py-0.2 bg-emerald-100 text-emerald-800 rounded">
+                                Allocated to: {dup.allocated_to_test}
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-slate-500 font-mono text-[10px] shrink-0">Matches Q #{dup.matched_sql_id || dup.matched_id}</span>
+                        </div>
+                        <div className="text-[10.5px] text-slate-700 truncate">&ldquo;{dup.content}&rdquo;</div>
+                        {Array.isArray(dup.updated_fields) && dup.updated_fields.length > 0 ? (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {dup.updated_fields.map((fieldLabel, idx) => (
+                              <span
+                                key={idx}
+                                className="text-[9.5px] font-semibold px-1.5 py-0.5 bg-blue-50 text-blue-800 border border-blue-200 rounded"
+                              >
+                                {fieldLabel}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="text-[10px] text-slate-500 truncate italic">Matches: &ldquo;{dup.matched_content}&rdquo;</div>
+                        )}
                       </div>
                     ))}
                   </div>

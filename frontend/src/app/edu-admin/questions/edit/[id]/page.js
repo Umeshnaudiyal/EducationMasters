@@ -4,21 +4,33 @@ import React, { useState, useEffect, use } from 'react';
 import QuestionEditorForm from '@/components/admin/QuestionEditorForm';
 import { Loader2, AlertCircle } from 'lucide-react';
 import Link from 'next/link';
+import { useSession } from 'next-auth/react';
+import { getAuthToken } from '@/utils/auth';
 
 export default function EditQuestionPage({ params }) {
   const unwrappedParams = use(params);
   const id = unwrappedParams.id;
 
+  const { data: session, status: sessionStatus } = useSession();
   const [question, setQuestion] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   useEffect(() => {
+    if (!id || sessionStatus === 'loading') return;
     const fetchQuestion = async () => {
       try {
         setLoading(true);
+        const token = getAuthToken(session);
         const res = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/questions/${id}`
+          `${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/questions/${id}`,
+          {
+            cache: 'no-store',
+            headers: {
+              'x-bypass-cache': '1',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+          }
         );
         const data = await res.json();
         if (data.success) {
@@ -37,7 +49,7 @@ export default function EditQuestionPage({ params }) {
     if (id) {
       fetchQuestion();
     }
-  }, [id]);
+  }, [id, session, sessionStatus]);
 
   if (loading) {
     return (

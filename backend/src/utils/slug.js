@@ -61,8 +61,26 @@ export const isSlugTaken = async (Model, slug, currentId = null) => {
  */
 export const validateUniqueSlug = async (
   Model,
-  { slug = '', fallbackText = '', currentId = null, modelLabel = 'record', isRequired = true } = {}
+  options = {},
+  legacyCurrentId = null
 ) => {
+  let slug = '';
+  let fallbackText = '';
+  let currentId = null;
+  let modelLabel = 'record';
+  let isRequired = true;
+
+  if (typeof options === 'string') {
+    slug = options;
+    currentId = legacyCurrentId;
+  } else if (options && typeof options === 'object') {
+    slug = options.slug || '';
+    fallbackText = options.fallbackText || '';
+    currentId = options.currentId ?? null;
+    modelLabel = options.modelLabel || 'record';
+    isRequired = options.isRequired !== undefined ? options.isRequired : true;
+  }
+
   let targetSlug = slug && String(slug).trim() ? slugify(slug) : slugify(fallbackText);
 
   if (!targetSlug) {

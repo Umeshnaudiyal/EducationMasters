@@ -8,9 +8,15 @@ import LiveTicker from '@/components/LiveTicker';
 import Footer from '@/components/Footer';
 import StateLink from '@/components/StateLink';
 import { getImageUrl } from '@/utils/image';
+import { stripHtmlToPlainText } from '@/utils/cleanHtml';
 import { API_BASE } from '@/utils/api';
+import SidebarTopSquareAd from '@/components/SidebarTopSquareAd';
+import ListingFeedAd from '@/components/ListingFeedAd';
+import DynamicAdSlot from '@/components/DynamicAdSlot';
 
-const LIMIT = 12;
+const BATCH_SIZE = 20;
+const INITIAL_VISIBLE = 12;
+const STEP_VISIBLE = 12;
 
 const CATEGORY_MAP = {
   'current-affair': { title: 'Current Affair Posts', name: 'Current Affair', subtitle: 'Learn in detail about Current Affairs & Important Updates' },
@@ -18,6 +24,7 @@ const CATEGORY_MAP = {
   'syllabus': { title: 'Syllabus Posts', name: 'Syllabus', subtitle: 'Latest Government Exam Syllabus, Exam Pattern & Subject Guide' },
   'articles': { title: 'Articles Posts', name: 'Articles', subtitle: 'Latest Educational Articles, Career Guidance & Exam Updates' },
   'article': { title: 'Articles Posts', name: 'Articles', subtitle: 'Latest Educational Articles, Career Guidance & Exam Updates' },
+  'news': { title: 'News Posts', name: 'News', subtitle: 'Latest Education News, Government Recruitment Announcements & Official Updates' },
   'education': { title: 'Education Posts', name: 'Education', subtitle: 'Latest Educational Articles, Career Guidance & Exam Updates' },
   'educational-resources': { title: 'Educational Resources', name: 'Educational Resources', subtitle: 'Curated Study Materials, Notes & Exam Preparation Resources' },
   'gk': { title: 'G.K. Posts', name: 'G.K.', subtitle: 'General Knowledge Questions, Notes & Daily GK Updates' },
@@ -51,44 +58,137 @@ export default function CategoryPage() {
   const categorySlug = Array.isArray(rawSlug) ? rawSlug[0] : rawSlug;
   const categoryInfo = getCategoryInfo(categorySlug);
 
-  const [items, setItems] = useState([]);
+  const [bufferedItems, setBufferedItems] = useState([]);
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE);
+  const [totalItems, setTotalItems] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [apiPage, setApiPage] = useState(1);
+  const [hasMoreApi, setHasMoreApi] = useState(true);
+
   const [expiringJobs, setExpiringJobs] = useState([]);
   const [expiringTotal, setExpiringTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [totalItems, setTotalItems] = useState(0);
   const [rightTab, setRightTab] = useState('expiring');
 
-  useEffect(() => {
-    window.scrollTo(0, 0);
-    fetchCategoryPosts(page);
-    fetchExpiringJobs();
-  }, [categorySlug, page]);
-
-  const fetchCategoryPosts = async (pageNum) => {
+  const fetchCategoryPostsBatch = async (pageNum) => {
     try {
-      setLoading(true);
-      const res = await fetch(`${API_BASE}/blogs?category=${encodeURIComponent(categorySlug)}&page=${pageNum}&limit=${LIMIT}`);
-      const data = await res.json();
-      if (data.success && data.data) {
-        setItems(data.data);
-        setTotalPages(data.pages || 1);
-        setTotalItems(data.total || 0);
-      } else {
-        setItems([]);
-      }
+      const res = await fetch(
+        `${API_BASE}/blogs?category=${encodeURIComponent(categorySlug)}&status=publish&page=${pageNum}&limit=${BATCH_SIZE}`,
+        {
+          cache: 'no-store',
+          headers: {
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Pragma: 'no-cache',
+          },
+        }
+      );
+      return await res.json();
     } catch (err) {
-      console.error('Error fetching category posts:', err);
-      setItems([]);
-    } finally {
-      setLoading(false);
+      console.error('Error fetching category posts batch:', err);
+      return { success: false, data: [] };
+    }
+  };
+
+  // Initial Load: Fetch Page 1 (20 items), show 12, then immediately pre-fetch Page 2 in background
+  useEffect(() => {
+    let isCancelled = false;
+
+    const initCategory = async () => {
+      setLoading(true);
+      setVisibleCount(INITIAL_VISIBLE);
+      setBufferedItems([]);
+      setApiPage(1);
+      setHasMoreApi(true);
+
+      const data1 = await fetchCategoryPostsBatch(1);
+      if (isCancelled) return;
+
+      if (data1?.success && Array.isArray(data1.data)) {
+        const list1 = data1.data;
+        const total = data1.total || data1.count || list1.length;
+        setBufferedItems(list1);
+        setTotalItems(total);
+        setLoading(false);
+
+        // Immediate background prefetch of page 2 if more exist
+        if (total > list1.length) {
+          setApiPage(2);
+          fetchCategoryPostsBatch(2)
+            .then((data2) => {
+              if (isCancelled) return;
+              if (data2?.success && Array.isArray(data2.data) && data2.data.length > 0) {
+                setBufferedItems((prev) => {
+                  const existingIds = new Set(prev.map((i) => i._id));
+                  const newItems = data2.data.filter((i) => !existingIds.has(i._id));
+                  return [...prev, ...newItems];
+                });
+                setApiPage(3);
+                setHasMoreApi(data2.data.length === BATCH_SIZE);
+              } else {
+                setHasMoreApi(false);
+              }
+            })
+            .catch(() => { });
+        } else {
+          setHasMoreApi(false);
+        }
+      } else {
+        setBufferedItems([]);
+        setTotalItems(0);
+        setLoading(false);
+        setHasMoreApi(false);
+      }
+    };
+
+    initCategory();
+    fetchExpiringJobs();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [categorySlug]);
+
+  // Load More: reveal buffered items immediately + prefetch next batch in background
+  const handleLoadMore = async () => {
+    const nextVisible = visibleCount + STEP_VISIBLE;
+    setVisibleCount(nextVisible);
+
+    // If buffer needs replenishment and API has more items, fetch in background
+    if (bufferedItems.length - nextVisible < BATCH_SIZE && hasMoreApi && !loadingMore) {
+      setLoadingMore(true);
+      try {
+        const nextBatch = await fetchCategoryPostsBatch(apiPage);
+        if (nextBatch?.success && Array.isArray(nextBatch.data) && nextBatch.data.length > 0) {
+          setBufferedItems((prev) => {
+            const existingIds = new Set(prev.map((i) => i._id));
+            const newItems = nextBatch.data.filter((i) => !existingIds.has(i._id));
+            return [...prev, ...newItems];
+          });
+          setApiPage((p) => p + 1);
+          setHasMoreApi(nextBatch.data.length === BATCH_SIZE);
+        } else {
+          setHasMoreApi(false);
+        }
+      } catch (err) {
+        console.error('Load more category posts prefetch error:', err);
+      } finally {
+        setLoadingMore(false);
+      }
     }
   };
 
   const fetchExpiringJobs = async () => {
     try {
-      const res = await fetch(`${API_BASE}/jobs/expiring-soon?limit=6&days=30`);
+      const res = await fetch(
+        `${API_BASE}/jobs/expiring-soon?limit=6&days=30`,
+        {
+          cache: 'no-store',
+          headers: {
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Pragma: 'no-cache',
+          },
+        }
+      );
       const data = await res.json();
       if (data.success && data.data) {
         setExpiringJobs(data.data);
@@ -119,21 +219,7 @@ export default function CategoryPage() {
     }
   };
 
-  const getPaginationItems = (current, total) => {
-    if (total <= 9) {
-      return Array.from({ length: total }, (_, i) => i + 1);
-    }
-    if (current <= 4) {
-      return [1, 2, 3, 4, 5, 6, '...', total - 1, total];
-    }
-    if (current >= total - 3) {
-      return [1, 2, '...', total - 5, total - 4, total - 3, total - 2, total - 1, total];
-    }
-    return [1, '...', current - 2, current - 1, current, current + 1, current + 2, '...', total];
-  };
-
-  const startItem = totalItems === 0 ? 0 : (page - 1) * LIMIT + 1;
-  const endItem = Math.min(page * LIMIT, totalItems);
+  const visibleItems = bufferedItems.slice(0, visibleCount);
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-slate-900 font-sans">
@@ -147,44 +233,53 @@ export default function CategoryPage() {
 
           {/* 1. LEFT SKYSCRAPER AD CONTAINER */}
           <aside className="hidden xl:block xl:col-span-2 sticky top-20">
-            <div className="bg-[#f8fafc] border border-slate-200 rounded-lg p-3 min-h-[600px] flex flex-col items-center justify-between text-center relative overflow-hidden group shadow-2xs">
-              <div className="w-full flex items-center justify-between text-[10px] text-blue-700 font-bold uppercase tracking-wider">
-                <span>Featured Partner</span>
-                <span className="font-extrabold text-xs text-blue-900">Education</span>
-              </div>
-
-              <div className="my-auto space-y-4 px-1">
-                <div className="w-20 h-20 bg-gradient-to-tr from-blue-700 to-cyan-500 text-white rounded-2xl flex items-center justify-center text-2xl font-bold mx-auto shadow-md">
-                  🎓
+            <DynamicAdSlot
+              slotKey={categorySlug.toLowerCase().includes('syllabus') ? 'syllabus_left_skyscraper' : 'blogs_left_skyscraper'}
+              fallbackSlotKeys={['categories_left_skyscraper', 'article_left_skyscraper']}
+              dimensions="160 x 400"
+              formatName={`${categoryInfo.name} Left Skyscraper`}
+              className="w-[160px] h-[400px] mx-auto"
+              minHeight="400px"
+            >
+              <div className="w-[160px] h-[400px] mx-auto bg-[#f8fafc] border border-slate-200 rounded-lg p-3 flex flex-col items-center justify-between text-center relative overflow-hidden group shadow-2xs">
+                <div className="w-full flex items-center justify-between text-[10px] text-blue-700 font-bold uppercase tracking-wider">
+                  <span>Featured Partner</span>
+                  <span className="font-bold text-xs text-blue-900">Education</span>
                 </div>
-                <h4 className="font-black text-slate-900 text-base leading-tight">
-                  Learn from Top Industry Experts
-                </h4>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  Future-ready programs with strong career placement assistance.
-                </p>
-                <a
-                  href="/jobs"
-                  className="inline-block bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-5 py-2 rounded transition shadow uppercase"
-                >
-                  Apply Now
-                </a>
-              </div>
 
-              <span className="text-[10px] text-slate-400">Sponsored Banner</span>
-            </div>
+                <div className="my-auto space-y-2.5 px-1">
+                  <div className="w-14 h-14 bg-gradient-to-tr from-blue-700 to-cyan-500 text-white rounded-2xl flex items-center justify-center text-xl font-bold mx-auto shadow-md">
+                    🎓
+                  </div>
+                  <h4 className="font-black text-slate-900 text-sm leading-tight">
+                    Learn from Top Industry Experts
+                  </h4>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Future-ready programs with strong career placement assistance.
+                  </p>
+                  <a
+                    href="/jobs"
+                    className="inline-block bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold px-4 py-1.5 rounded transition shadow uppercase"
+                  >
+                    Apply Now
+                  </a>
+                </div>
+
+                <span className="text-[9px] text-slate-400">Sponsored Banner</span>
+              </div>
+            </DynamicAdSlot>
           </aside>
 
           {/* 2. CENTER MAIN CONTENT STREAM */}
           <main className="col-span-1 lg:col-span-8 xl:col-span-7 space-y-4">
 
             {/* Breadcrumb - Perfectly Aligned Within Content Column */}
-            <div className="text-xs text-slate-500 mb-1 flex items-center gap-1.5 font-medium overflow-x-auto whitespace-nowrap">
-              <Link href="/" className="hover:text-blue-600 text-blue-600 underline">Home</Link>
-              <span>›</span>
-              <Link href="/categories" className="hover:text-blue-600 text-blue-600 underline">Categories</Link>
-              <span>›</span>
-              <span className="text-slate-800 font-bold"> {categoryInfo.name}</span>
+            <div className="text-xs sm:text-sm text-slate-600 mb-1 flex items-center gap-1.5 font-semibold overflow-x-auto whitespace-nowrap">
+              <Link href="/" className="hover:text-blue-700 text-blue-600 underline font-bold">Home</Link>
+              <span className="text-slate-400 font-bold select-none">›</span>
+              <Link href="/categories" className="hover:text-blue-700 text-blue-600 underline font-bold">Categories</Link>
+              <span className="text-slate-400 font-bold select-none">›</span>
+              <span className="text-slate-900 font-bold"> {categoryInfo.name}</span>
             </div>
 
             {/* Title Header */}
@@ -211,7 +306,7 @@ export default function CategoryPage() {
                   </div>
                 ))}
               </div>
-            ) : items.length === 0 ? (
+            ) : visibleItems.length === 0 ? (
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-8 text-center space-y-3">
                 <div className="text-3xl">📚</div>
                 <h3 className="text-base font-semibold text-slate-800">No posts found in {categoryInfo.name}</h3>
@@ -222,124 +317,175 @@ export default function CategoryPage() {
               </div>
             ) : (
               <div className="divide-y divide-slate-200">
-                {items.map((item) => {
-                  const mediaUrl = getImageUrl(item.featured_media);
+                {/* 1st Ad Position: Right before 1st card */}
+                <ListingFeedAd position="top" />
+
+                {visibleItems.map((item, index) => {
+                  const mediaUrl = getImageUrl(item.featured_media || item.image);
+                  const itemHref = item.href || (item.itemType === 'syllabus' ? `/syllabus/${item.slug || item._id}` : `/${item.slug || item._id}`);
+                  const plainExcerpt = stripHtmlToPlainText(
+                    item.description || item.content || item.exam_pattern || item.detailed_syllabus || ''
+                  );
+                  const excerptText = plainExcerpt
+                    ? (plainExcerpt.length > 170 ? `${plainExcerpt.slice(0, 170).trim()}...` : plainExcerpt)
+                    : `Read full guide, overview and details for ${item.title}.`;
+                  const cardNumber = index + 1;
+                  // Ad injection: after 5th card, then every 7 cards continuous
+                  const isAdPosition = cardNumber === 5 || (cardNumber > 5 && (cardNumber - 5) % 7 === 0);
 
                   return (
-                    <article
-                      key={item._id}
-                      className="py-5 first:pt-0 last:pb-0 flex flex-col sm:flex-row gap-4 sm:gap-5 group"
-                    >
-                      {/* Left Thumbnail Image */}
-                      <div className="w-full sm:w-72 h-44 sm:h-44 border border-slate-200 rounded-sm overflow-hidden bg-slate-50 shrink-0 relative">
-                        <img
-                          src={mediaUrl}
-                          alt={item.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          onError={(e) => {
-                            if (!e.currentTarget.dataset.fallback) {
-                              e.currentTarget.dataset.fallback = 'true';
-                              e.currentTarget.src = '/job-search.png';
-                            } else {
-                              e.currentTarget.style.display = 'none';
-                            }
-                          }}
-                        />
-                      </div>
+                    <React.Fragment key={item._id || index}>
+                      <article
+                        className="py-5 first:pt-0 last:pb-0 flex flex-col sm:flex-row gap-4 sm:gap-5 group"
+                      >
+                        {/* Left Thumbnail Image */}
+                        <div className="w-full sm:w-72 h-44 sm:h-44 border border-slate-200 rounded-sm overflow-hidden bg-slate-50 shrink-0 relative">
 
-                      {/* Right Details */}
-                      <div className="flex-1 flex flex-col justify-between">
-                        <div>
-                          <Link href={`/${item.slug || item._id}`}>
-                            <h2 className="text-base sm:text-lg font-semibold text-slate-900 group-hover:text-blue-600 transition-colors leading-snug">
-                              {item.title}
-                            </h2>
+                          <Link href={itemHref} title={item.title} className="block w-full h-full">
+
+                            <img
+
+                              src={mediaUrl}
+
+                              alt={item.title}
+
+                              title={item.title}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              onError={(e) => {
+                                if (!e.currentTarget.dataset.fallback) {
+                                  e.currentTarget.dataset.fallback = 'true';
+                                  e.currentTarget.src = '/job-search.png';
+                                } else {
+                                  e.currentTarget.style.display = 'none';
+                                }
+                              }}
+                            />
                           </Link>
+                        </div>
 
-                          {/* Meta Information Line */}
-                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-500 font-medium mt-1.5">
-                            <span>
-                              By{' '}
-                              <Link
-                                href={`/author/${item.author?.nicename || item.author?.name || 'DigitalDeepak'}`}
-                                className="text-slate-700 font-medium hover:text-blue-600 hover:underline"
+                        {/* Right Details */}
+                        <div className="flex-1 min-w-0 flex flex-col justify-between">
+                          <div className="min-w-0">
+                            <Link href={itemHref} title={item.title}>
+                              <h2 className="text-base sm:text-lg font-semibold text-slate-900 group-hover:text-blue-600 transition-colors leading-snug" title={item.title}>
+                                {item.title}
+                              </h2>
+                            </Link>
+
+                            {/* Meta Information Line */}
+                            <div className="flex items-center flex-nowrap gap-x-1.5 sm:gap-x-2 text-[11px] sm:text-sm text-slate-500 sm:text-slate-600 font-semibold mt-1.5 min-w-0 overflow-hidden whitespace-nowrap">
+                              <span className="shrink-0 truncate max-w-[110px] sm:max-w-[160px]">
+                                By{' '}
+                                <Link
+                                  href={`/author/${item.author?.nicename || item.author?.name || 'DigitalDeepak'}`}
+                                  className="text-slate-800 font-bold hover:text-blue-600 hover:underline"
+                                  title={item.author?.name || 'Author'}
+                                >
+                                  {item.author?.name || 'Mohit'}
+                                </Link>
+                              </span>
+
+                              {/* Desktop-only category tag */}
+                              <span className="hidden sm:inline text-slate-400 font-bold select-none shrink-0">|</span>
+                              <span className="hidden sm:inline shrink-0">In <strong className="text-slate-800 font-bold">{item.categories?.[0]?.name || categoryInfo.name}</strong></span>
+
+                              <span className="text-slate-400 font-bold select-none shrink-0">|</span>
+                              <span className="shrink-0 text-slate-700 font-semibold">{formatDate(item.created_at || item.createdAt)}</span>
+
+                              <span className="text-slate-400 font-bold select-none shrink-0">|</span>
+                              <div
+                                className="min-w-0 flex-1 truncate"
+                                title={item.state?.name || item.dept || item.department?.name || ''}
                               >
-                                {item.author?.name || 'Mohit'}
-                              </Link>
-                            </span>
-                            <span>|</span>
-                            <span>In <strong className="text-slate-800 font-medium">{item.categories?.[0]?.name || categoryInfo.name}</strong></span>
-                            <span>|</span>
-                            <span>{formatDate(item.created_at || item.createdAt)}</span>
-                            <span>|</span>
-                            <StateLink state={item.state} dept={item.dept || item.department?.name} />
+                                <StateLink state={item.state} dept={item.dept || item.department?.name} className="text-slate-800 font-bold hover:text-blue-600 hover:underline" />
+                              </div>
+                            </div>
+
+                            {/* Excerpt Snippet */}
+                            <p className="text-xs sm:text-sm text-slate-700 font-medium mt-2.5 line-clamp-2 leading-relaxed">
+                              {excerptText}
+                            </p>
                           </div>
 
-                          {/* Excerpt Snippet */}
-                          <p className="text-xs sm:text-sm text-slate-600 mt-2.5 line-clamp-2 leading-relaxed">
-                            {item.description?.replace(/<[^>]*>?/gm, '') || item.content?.replace(/<[^>]*>?/gm, '').slice(0, 160) || `Read full guide, overview and details for ${item.title}.`}
-                          </p>
-                        </div>
+                          {/* Bottom Category Tag */}
+                          <div className="mt-3.5 sm:mt-4 text-xs sm:text-sm text-slate-800 font-semibold flex items-center justify-between gap-2">
+                            <div className="shrink-0 text-slate-700">
+                              {item.app_ends ? (
+                                <>Last Date: <span className="text-slate-900 font-bold">{formatDate(item.app_ends)}</span></>
+                              ) : (
+                                <>Category: <span className="text-blue-600 font-bold">{item.categories?.[0]?.name || categoryInfo.name}</span></>
+                              )}
+                            </div>
 
-                        {/* Bottom Category Tag */}
-                        <div className="mt-4 text-xs text-slate-700 font-medium">
-                          Category: <span className="text-blue-600 font-semibold">{item.categories?.[0]?.name || categoryInfo.name}</span>
+                            {/* Mobile-Only Category / Department Aligned Right, truncated if long */}
+                            {/* <div className="sm:hidden min-w-0 max-w-[50%] text-right truncate">
+                              <span className="text-blue-600 font-semibold text-xs truncate block">
+                                {item.department?.name || item.categories?.[0]?.name || categoryInfo.name}
+                              </span>
+                            </div> */}
+                          </div>
                         </div>
-                      </div>
-                    </article>
+                      </article>
+
+                      {/* Continuous in-feed ad injection */}
+                      {isAdPosition && (
+                        <ListingFeedAd position={`feed-${cardNumber}`} />
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </div>
             )}
 
-            {/* Pagination Controls */}
-            {totalPages > 1 && (
-              <div className="pt-6 pb-2 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div className="text-xs sm:text-sm text-slate-500 font-medium">
-                  Showing {startItem} to {endItem} of {totalItems} results
+            {/* Load More Controls (Zero-delay buffer reveal + prefetch) */}
+            {!loading && totalItems > 0 && (
+              <div className="pt-8 pb-4 border-t border-slate-200 flex flex-col items-center justify-center gap-3">
+                <div className="text-xs sm:text-sm text-slate-500 font-medium flex items-center gap-2">
+                  <span>
+                    Showing <strong className="text-slate-900 font-bold">{Math.min(visibleCount, totalItems)}</strong> of{' '}
+                    <strong className="text-slate-900 font-bold">{totalItems}</strong> posts
+                  </span>
+                  <span className="text-slate-300">•</span>
+                  <span className="text-blue-600 font-semibold">
+                    {Math.round((Math.min(visibleCount, totalItems) / totalItems) * 100)}%
+                  </span>
                 </div>
 
-                <div className="inline-flex items-center rounded-md border border-slate-200 bg-white overflow-hidden text-xs sm:text-sm shadow-xs">
-                  <button
-                    disabled={page <= 1}
-                    onClick={() => setPage(page - 1)}
-                    className="px-2.5 py-1.5 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed border-r border-slate-200 transition font-medium"
-                  >
-                    ‹
-                  </button>
+                <div className="w-full max-w-xs h-1.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200">
+                  <div
+                    className="h-full bg-blue-600 transition-all duration-300 rounded-full"
+                    style={{
+                      width: `${Math.min(100, (Math.min(visibleCount, totalItems) / totalItems) * 100)}%`,
+                    }}
+                  />
+                </div>
 
-                  {getPaginationItems(page, totalPages).map((item, index) => {
-                    if (item === '...') {
-                      return (
-                        <span key={`dots-${index}`} className="px-3 py-1.5 text-slate-400 border-r border-slate-200 font-medium select-none">
-                          ...
+                {visibleCount < totalItems ? (
+                  <button
+                    type="button"
+                    onClick={handleLoadMore}
+                    disabled={loadingMore && bufferedItems.length <= visibleCount}
+                    className="mt-2 px-7 py-2.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs sm:text-sm rounded-xl shadow-xs transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {loadingMore && bufferedItems.length <= visibleCount ? (
+                      <>
+                        <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        <span>Loading More Posts...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Load More Posts</span>
+                        <span className="text-xs bg-blue-700 px-2 py-0.5 rounded-full font-semibold">
+                          +{Math.min(STEP_VISIBLE, totalItems - visibleCount)}
                         </span>
-                      );
-                    }
-
-                    const isCurrent = item === page;
-                    return (
-                      <button
-                        key={item}
-                        onClick={() => setPage(item)}
-                        className={`px-3 py-1.5 transition border-r border-slate-200 last:border-r-0 ${isCurrent
-                          ? 'bg-blue-600 text-white font-semibold'
-                          : 'text-blue-600 hover:bg-slate-50 font-medium'
-                          }`}
-                      >
-                        {item}
-                      </button>
-                    );
-                  })}
-
-                  <button
-                    disabled={page >= totalPages}
-                    onClick={() => setPage(page + 1)}
-                    className="px-2.5 py-1.5 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition font-medium"
-                  >
-                    ›
+                      </>
+                    )}
                   </button>
-                </div>
+                ) : (
+                  <div className="text-xs text-slate-400 font-medium mt-1">
+                    🎉 You&apos;ve reached the end of posts in {categoryInfo.name}.
+                  </div>
+                )}
               </div>
             )}
 
@@ -348,23 +494,28 @@ export default function CategoryPage() {
           {/* 3. RIGHT SIDEBAR WIDGET */}
           <aside className="col-span-1 lg:col-span-4 xl:col-span-3 space-y-6 sticky top-20">
 
+            {/* Top Right Square Ad Space */}
+            <SidebarTopSquareAd />
+
             <div className="bg-[#f0f2f5] border border-slate-300 rounded-lg overflow-hidden shadow-2xs">
 
               <div className="flex items-center bg-[#e4e7ec] border-b border-slate-300">
                 <button
+                  type="button"
                   onClick={() => setRightTab('expiring')}
-                  className={`flex-1 py-3.5 px-3 text-center text-xs sm:text-sm whitespace-nowrap font-normal transition ${rightTab === 'expiring'
-                    ? 'bg-[#f0f2f5] text-slate-900 rounded-tl-lg font-medium'
-                    : 'text-blue-600 hover:text-blue-700 font-medium'
+                  className={`flex-1 py-3.5 px-3 text-center text-xs sm:text-sm whitespace-nowrap transition cursor-pointer border-b-2 ${rightTab === 'expiring'
+                    ? 'bg-[#f0f2f5] text-blue-600 font-bold border-blue-600 rounded-tl-lg'
+                    : 'text-slate-600 hover:text-slate-900 font-medium border-transparent'
                     }`}
                 >
                   Jobs Expiring Soon
                 </button>
                 <button
+                  type="button"
                   onClick={() => setRightTab('mcq')}
-                  className={`flex-1 py-3.5 px-3 text-center text-xs sm:text-sm whitespace-nowrap font-normal transition ${rightTab === 'mcq'
-                    ? 'bg-[#f0f2f5] text-slate-900 rounded-tr-lg font-medium'
-                    : 'text-blue-600 hover:text-blue-700 font-medium'
+                  className={`flex-1 py-3.5 px-3 text-center text-xs sm:text-sm whitespace-nowrap transition cursor-pointer border-b-2 ${rightTab === 'mcq'
+                    ? 'bg-[#f0f2f5] text-blue-600 font-bold border-blue-600 rounded-tr-lg'
+                    : 'text-slate-600 hover:text-slate-900 font-medium border-transparent'
                     }`}
                 >
                   MCQ Questions
@@ -448,7 +599,7 @@ export default function CategoryPage() {
             </div>
 
             {/* Sponsored Helicopter Banner */}
-            <div className="bg-[#e7f9ee] border border-[#a3e6be] rounded border-dashed p-4 text-center relative overflow-hidden">
+            {/* <div className="bg-[#e7f9ee] border border-[#a3e6be] rounded border-dashed p-4 text-center relative overflow-hidden">
               <div className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider mb-2">
                 Sponsored Banner
               </div>
@@ -461,7 +612,7 @@ export default function CategoryPage() {
               <button className="mt-3 bg-black hover:bg-zinc-800 text-white font-bold text-xs px-4 py-1.5 rounded transition shadow-sm">
                 Book Now
               </button>
-            </div>
+            </div> */}
 
           </aside>
 

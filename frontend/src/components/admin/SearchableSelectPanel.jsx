@@ -15,8 +15,8 @@ export default function SearchableSelectPanel({
   title = 'Option',
   endpoint = '',
   selectedValue = '',
-  onSelect = () => {},
-  defaultOption = null, // e.g. { label: '— All India —', value: '-- All India --' }
+  onSelect = () => { },
+  defaultOption = null,
   extraParams = {},
   dependency = null, // Trigger reload on dependency change
   displayField = 'name',
@@ -64,7 +64,15 @@ export default function SearchableSelectPanel({
           });
         }
 
-        const res = await fetch(`${BACKEND_URL}${endpoint}?${query.toString()}`);
+        let targetUrl = '';
+        if (endpoint.startsWith('http://') || endpoint.startsWith('https://')) {
+          targetUrl = endpoint;
+        } else {
+          const cleanPath = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+          targetUrl = `${BACKEND_URL}${cleanPath}`;
+        }
+        const separator = targetUrl.includes('?') ? '&' : '?';
+        const res = await fetch(`${targetUrl}${separator}${query.toString()}`);
         const data = await res.json();
 
         if (data.success && Array.isArray(data.data)) {
@@ -157,7 +165,7 @@ export default function SearchableSelectPanel({
             setResolvedLabel(data.data[0].name);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
       return () => {
         isMounted = false;
       };
@@ -223,11 +231,10 @@ export default function SearchableSelectPanel({
             {defaultOption && (
               <label
                 onClick={() => onSelect(defaultOption.value, defaultOption)}
-                className={`flex items-center justify-between px-2 py-1.5 rounded text-xs cursor-pointer transition-colors ${
-                  isDefaultSelected
-                    ? 'bg-blue-50 text-[#2271b1] font-semibold'
-                    : 'text-slate-700 hover:bg-slate-100'
-                }`}
+                className={`flex items-center justify-between px-2 py-1.5 rounded text-xs cursor-pointer transition-colors ${isDefaultSelected
+                  ? 'bg-blue-50 text-[#2271b1] font-semibold'
+                  : 'text-slate-700 hover:bg-slate-100'
+                  }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <input
@@ -284,11 +291,10 @@ export default function SearchableSelectPanel({
                   <label
                     key={itemKey}
                     onClick={() => onSelect(itemVal, item)}
-                    className={`flex items-center justify-between px-2 py-1.5 rounded text-xs cursor-pointer transition-colors ${
-                      isSelected
-                        ? 'bg-blue-50 text-[#2271b1] font-semibold'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
+                    className={`flex items-center justify-between px-2 py-1.5 rounded text-xs cursor-pointer transition-colors ${isSelected
+                      ? 'bg-blue-50 text-[#2271b1] font-semibold'
+                      : 'text-slate-700 hover:bg-slate-100'
+                      }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <input

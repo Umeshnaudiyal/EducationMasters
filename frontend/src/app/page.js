@@ -1,57 +1,20 @@
-'use client';
+import HomeClient from '@/components/HomeClient';
 
-import { useState } from 'react';
-import Header from '@/components/Header';
-import LiveTicker from '@/components/LiveTicker';
-import HeroSection from '@/components/HeroSection';
-import CategoriesSection from '@/components/CategoriesSection';
-import LiveUpdatesFeed from '@/components/LiveUpdatesFeed';
-import AboutSection from '@/components/AboutSection';
-import SubscriptionBanner from '@/components/SubscriptionBanner';
-import Footer from '@/components/Footer';
-import { TypingTestModal, MockTestModal } from '@/components/Modals';
+export const metadata = {
+  title: 'Education Masters - #1 Govt Job Prep, MCQs & Mock Tests',
+  description: "India's leading platform for government jobs exam preparation. 15 Million+ students trust Education Masters for MCQs, syllabus, admit cards, results & mock tests.",
+  alternates: {
+    canonical: 'https://educationmasters.in/',
+  },
+  openGraph: {
+    title: 'Education Masters - #1 Govt Job Prep, MCQs & Mock Tests',
+    description: "India's leading platform for government jobs exam preparation. 15 Million+ students trust Education Masters for MCQs, syllabus, admit cards, results & mock tests.",
+    url: 'https://educationmasters.in/',
+    siteName: 'Education Masters',
+    type: 'website',
+  },
+};
 
 export default function Home() {
-  const [isTypingModalOpen, setIsTypingModalOpen] = useState(false);
-
-  return (
-    <div className="min-h-screen flex flex-col bg-white text-slate-900 font-sans selection:bg-blue-600 selection:text-white w-full max-w-full overflow-x-hidden">
-      
-      {/* 1. Glass Nav Header with Predictive Search */}
-      <Header />
-
-      {/* 2. Live Announcement Ticker */}
-      <LiveTicker />
-
-      {/* 3. Main Content Sections */}
-      <main className="flex-1 w-full max-w-full overflow-x-hidden">
-        
-        {/* Hero section */}
-        <HeroSection />
-
-        {/* Popular Categories Grid */}
-        <CategoriesSection />
-
-        {/* Leaderboard Ad + Latest Sarkari Naukri + Subject MCQs */}
-        <LiveUpdatesFeed />
-
-        {/* About EducationMasters Section & Products */}
-        <AboutSection />
-
-        {/* Reusable Compact Updates & Newsletter Subscription Banner */}
-        <SubscriptionBanner />
-
-      </main>
-
-      {/* 4. Footer */}
-      <Footer />
-
-      {/* 5. Modals */}
-      <TypingTestModal 
-        isOpen={isTypingModalOpen} 
-        onClose={() => setIsTypingModalOpen(false)} 
-      />
-
-    </div>
-  );
+  return <HomeClient />;
 }

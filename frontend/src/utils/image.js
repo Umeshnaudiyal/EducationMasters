@@ -49,13 +49,28 @@ export const getImageUrl = (mediaObj, fallback = '/logo.webp') => {
     return fallback;
   }
 
+  // Helper to append cache buster (?v=2) to bust any stale permanent 301 / 404 browser caches
+  const appendCacheBuster = (url) => {
+    if (!url || url === '/logo.webp' || url === '/job-search.png' || url.startsWith('data:')) {
+      return url;
+    }
+    const separator = url.includes('?') ? '&' : '?';
+    if (url.includes('v=')) return url;
+    return `${url}${separator}v=2`;
+  };
+
   // If already absolute URL
   if (filePath.startsWith('http://') || filePath.startsWith('https://')) {
-    return encodeURI(filePath);
+    return encodeURI(appendCacheBuster(filePath));
   }
 
   // Ensure leading slash
-  const normalizedPath = filePath.startsWith('/') ? filePath : `/${filePath}`;
+  let normalizedPath = filePath.startsWith('/') ? filePath : `/${filePath}`;
+
+  // Automatically strip legacy /assets prefix if followed by /uploads
+  if (normalizedPath.startsWith('/assets/uploads/')) {
+    normalizedPath = normalizedPath.replace('/assets/uploads/', '/uploads/');
+  }
 
   // Local newly uploaded multer files or uploads directory
   if (
@@ -65,11 +80,11 @@ export const getImageUrl = (mediaObj, fallback = '/logo.webp') => {
     normalizedPath.startsWith('/uploads/') ||
     normalizedPath.startsWith('/temp/')
   ) {
-    return encodeURI(normalizedPath);
+    return encodeURI(appendCacheBuster(normalizedPath));
   }
 
   // Production migrated image repository (https://educationmasters.in/assets/... or similar)
-  return encodeURI(`https://educationmasters.in${normalizedPath}`);
+  return encodeURI(appendCacheBuster(`https://educationmasters.in${normalizedPath}`));
 };
 
 export default getImageUrl;

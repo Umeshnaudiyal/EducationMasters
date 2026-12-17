@@ -2,9 +2,77 @@ import mongoose from 'mongoose';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiResponse from '../utils/apiResponse.js';
 import ApiError from '../utils/apiError.js';
-import { MockTest, MockTestSeries, Question, MockTestAttempt, User } from '../models/index.js';
+import { MockTest, MockTestSeries, Question, MockTestQuestion, MockTestAttempt, User } from '../models/index.js';
 import { slugify } from '../utils/slug.js';
 import { cleanHtmlContent, stripHtmlToPlainText } from '../utils/cleanHtml.js';
+import { applyListStatusFilter, canViewDoc } from '../utils/publishFilter.js';
+
+/**
+ * Enrich a MockTest document with its dedicated MockTestQuestion bank,
+ * computing live section statistics and ordered sub-sections per section.
+ */
+async function enrichMockTestWithDedicatedBank(test) {
+  if (!test || !test._id) return [];
+
+  const dedicatedQuestions = await MockTestQuestion.find({ test: test._id })
+    .sort({ section_order: 1, question_number: 1 })
+    .lean();
+
+  if (dedicatedQuestions && dedicatedQuestions.length > 0) {
+    test.mock_questions = dedicatedQuestions;
+    test.has_dedicated_questions = true;
+    test.total_questions = dedicatedQuestions.length;
+
+    // Backward-compatibility: if legacy test.questions is empty, expose dedicated questions as test.questions as well
+    if (!test.questions || test.questions.length === 0) {
+      test.questions = dedicatedQuestions;
+    }
+
+    const existingSectionMap = new Map();
+    if (Array.isArray(test.sections)) {
+      test.sections.forEach((s) => {
+        if (s.name) {
+          existingSectionMap.set(s.name.trim().toLowerCase(), s.duration_minutes || 0);
+        }
+      });
+    }
+
+    const sectionMap = new Map();
+    dedicatedQuestions.forEach((q) => {
+      const secName = (q.section_name || 'General').trim() || 'General';
+      const key = secName.toLowerCase();
+      if (!sectionMap.has(key)) {
+        sectionMap.set(key, {
+          name: secName,
+          order: q.section_order || sectionMap.size + 1,
+          question_count: 0,
+          marks: 0,
+          duration_minutes: existingSectionMap.get(key) || 0,
+          sub_sections: new Set(),
+        });
+      }
+      const s = sectionMap.get(key);
+      s.question_count += 1;
+      s.marks += q.positive_marks || test.marks_per_question || 1;
+      if (q.sub_section_name && q.sub_section_name.trim()) {
+        s.sub_sections.add(q.sub_section_name.trim());
+      }
+    });
+
+    const liveSections = Array.from(sectionMap.values())
+      .map((s) => ({
+        ...s,
+        sub_sections: Array.from(s.sub_sections || []),
+      }))
+      .sort((a, b) => a.order - b.order);
+
+    if (liveSections.length > 0) {
+      test.sections = liveSections;
+    }
+  }
+
+  return dedicatedQuestions;
+}
 
 // Get list of tests (filtered by series, type, is_paid, status)
 export const getMockTests = asyncHandler(async (req, res) => {
@@ -16,7 +84,6 @@ export const getMockTests = asyncHandler(async (req, res) => {
   const search = (req.query.search || req.query.q || '').trim();
   const testType = req.query.test_type || '';
   const isPaid = req.query.is_paid;
-  const status = (req.query.status || 'published').toLowerCase();
 
   const query = {};
 
@@ -24,13 +91,7 @@ export const getMockTests = asyncHandler(async (req, res) => {
     query.series = seriesId;
   }
 
-  if (status === 'all') {
-    // Return all
-  } else if (status === 'draft') {
-    query.status = { $in: ['draft', 'Draft'] };
-  } else {
-    query.status = { $in: ['publish', 'published', 'Published'] };
-  }
+  applyListStatusFilter(req, query);
 
   if (search) {
     query.$or = [
@@ -51,15 +112,39 @@ export const getMockTests = asyncHandler(async (req, res) => {
     }
   }
 
+  const sortParam = String(req.query.sort || req.query.sortBy || '').toLowerCase();
+  const sortObj =
+    sortParam === 'latest' || sortParam === 'newest'
+      ? { createdAt: -1, _id: -1 }
+      : { order: 1, createdAt: -1 };
+
   const [tests, total] = await Promise.all([
     MockTest.find(query)
       .populate('series', 'title slug image')
-      .sort({ order: 1, createdAt: -1 })
+      .sort(sortObj)
       .skip(skip)
       .limit(limit)
       .lean(),
     MockTest.countDocuments(query),
   ]);
+
+  if (tests && tests.length > 0) {
+    const testIds = tests.map((t) => t._id);
+    const dedicatedCounts = await MockTestQuestion.aggregate([
+      { $match: { test: { $in: testIds } } },
+      { $group: { _id: '$test', count: { $sum: 1 } } },
+    ]);
+    const dedicatedMap = new Map();
+    dedicatedCounts.forEach((c) => dedicatedMap.set(String(c._id), c.count));
+
+    tests.forEach((t) => {
+      const dCount = dedicatedMap.get(String(t._id));
+      if (typeof dCount === 'number' && dCount > 0) {
+        t.total_questions = dCount;
+        t.has_dedicated_questions = true;
+      }
+    });
+  }
 
   res.status(200).json({
     success: true,
@@ -81,13 +166,15 @@ export const getMockTestById = asyncHandler(async (req, res) => {
     .populate('series', 'title slug image badge plans')
     .populate({
       path: 'questions',
-      select: 'content options correct_answer ans_info instruction marks negative language level subject_name state_name',
+      select: 'content options correct_answer ans_info ans_info_image instruction marks negative language level subject_name state_name',
     })
     .lean();
 
-  if (!test) {
+  if (!test || !canViewDoc(req, test)) {
     throw new ApiError(404, 'Mock test not found');
   }
+
+  const dedicatedQuestions = await enrichMockTestWithDedicatedBank(test);
 
   // Calculate dynamic unique candidates who took this test
   const uniqueUsersCount = await MockTestAttempt.aggregate([
@@ -131,8 +218,10 @@ export const createMockTest = asyncHandler(async (req, res) => {
     marks_per_question,
     medium,
     instructions,
+    has_sectional_timing,
     sections,
     questions,
+    target_questions,
     status,
     order,
     seo,
@@ -181,9 +270,11 @@ export const createMockTest = asyncHandler(async (req, res) => {
     marks_per_question: Number(marks_per_question) || 1,
     medium: medium || 'Bilingual',
     instructions: cleanInstructions,
+    has_sectional_timing: Boolean(has_sectional_timing),
     sections: Array.isArray(sections) ? sections : [],
     questions: cleanQuestions,
     total_questions: calculatedTotalQuestions,
+    target_questions: Number(target_questions) || (Number(total_marks) && Number(marks_per_question) ? Math.round(Number(total_marks) / Number(marks_per_question)) : 100),
     status: status || 'Published',
     order: Number(order) || 0,
     seo: {
@@ -222,8 +313,10 @@ export const updateMockTest = asyncHandler(async (req, res) => {
     marks_per_question,
     medium,
     instructions,
+    has_sectional_timing,
     sections,
     questions,
+    target_questions,
     status,
     order,
     seo,
@@ -263,11 +356,16 @@ export const updateMockTest = asyncHandler(async (req, res) => {
   if (marks_per_question !== undefined) test.marks_per_question = Number(marks_per_question);
   if (medium !== undefined) test.medium = medium;
   if (instructions !== undefined) test.instructions = cleanHtmlContent(instructions || '');
+  if (has_sectional_timing !== undefined) test.has_sectional_timing = Boolean(has_sectional_timing);
   if (sections !== undefined && Array.isArray(sections)) test.sections = sections;
   if (status !== undefined) test.status = status;
   if (order !== undefined) test.order = Number(order);
+  if (target_questions !== undefined) test.target_questions = Math.max(1, Number(target_questions) || 100);
 
-  if (questions !== undefined && Array.isArray(questions)) {
+  const dedicatedCount = await MockTestQuestion.countDocuments({ test: test._id });
+  if (dedicatedCount > 0) {
+    test.total_questions = dedicatedCount;
+  } else if (questions !== undefined && Array.isArray(questions)) {
     test.questions = questions.filter(Boolean);
     test.total_questions = test.questions.length;
   }
@@ -360,15 +458,19 @@ export const submitTestAttempt = asyncHandler(async (req, res) => {
   const { responses, time_spent_seconds, user_name, user_email, attempted_language } = req.body;
 
   const test = await MockTest.findById(id).populate('questions').lean();
-  if (!test) {
+  if (!test || !canViewDoc(req, test)) {
     throw new ApiError(404, 'Mock test not found');
   }
 
+  const dedicatedQuestions = await enrichMockTestWithDedicatedBank(test);
+
   // Filter questions based on student's attempted language session if applicable
   const attemptedLangClean = (attempted_language || '').toLowerCase().trim();
-  let relevantQuestions = test.questions || [];
+  let relevantQuestions = test.has_dedicated_questions
+    ? dedicatedQuestions
+    : (test.questions || []);
 
-  if (attemptedLangClean && attemptedLangClean !== 'all' && attemptedLangClean !== 'bilingual') {
+  if (!test.has_dedicated_questions && attemptedLangClean && attemptedLangClean !== 'all' && attemptedLangClean !== 'bilingual') {
     const langFiltered = relevantQuestions.filter(
       (q) => (q.language || '').toLowerCase() === attemptedLangClean
     );
@@ -382,19 +484,20 @@ export const submitTestAttempt = asyncHandler(async (req, res) => {
   let totalUnattempted = 0;
   let totalMarked = 0;
   let score = 0;
+  let computedMaxScore = 0;
 
   const marksPerQ =
     typeof test.marks_per_question === 'number' && test.marks_per_question > 0
       ? test.marks_per_question
       : Number(test.marks_per_question) > 0
-      ? Number(test.marks_per_question)
-      : 1;
+        ? Number(test.marks_per_question)
+        : 1;
   const negativeMark =
     typeof test.negative_marking === 'number' && test.negative_marking >= 0
       ? test.negative_marking
       : Number(test.negative_marking) >= 0
-      ? Number(test.negative_marking)
-      : 0;
+        ? Number(test.negative_marking)
+        : 0;
 
   const responseMap = new Map();
   if (Array.isArray(responses)) {
@@ -405,11 +508,90 @@ export const submitTestAttempt = asyncHandler(async (req, res) => {
 
   const evaluatedResponses = relevantQuestions.map((q) => {
     const userResp = responseMap.get(String(q._id)) || {};
-    const selectedIndex = userResp.selected_option_index;
     const isMarked = Boolean(userResp.is_marked_for_review);
     if (isMarked) totalMarked++;
 
-    // Find correct index
+    if (test.has_dedicated_questions) {
+      // Evaluation for dedicated bilingual MockTestQuestion
+      const correctKey = (q.correct_option || 'A').toUpperCase().trim();
+      const opts = Array.isArray(q.options) ? q.options : [];
+      const correctIdx = opts.findIndex((opt) => (opt.key || '').toUpperCase().trim() === correctKey);
+
+      const qPosMarks = typeof q.positive_marks === 'number' ? q.positive_marks : marksPerQ;
+      const qNegMarks = typeof q.negative_marks === 'number' ? q.negative_marks : negativeMark;
+      computedMaxScore += qPosMarks;
+
+      let userSelectedKey = null;
+      let userSelectedIdx = null;
+
+      if (userResp.selected_option_key) {
+        userSelectedKey = String(userResp.selected_option_key).toUpperCase().trim();
+        userSelectedIdx = opts.findIndex((opt) => (opt.key || '').toUpperCase().trim() === userSelectedKey);
+      } else if (userResp.selected_option_index !== null && userResp.selected_option_index !== undefined && userResp.selected_option_index !== -1) {
+        userSelectedIdx = Number(userResp.selected_option_index);
+        userSelectedKey = opts[userSelectedIdx]?.key || String.fromCharCode(65 + userSelectedIdx);
+      }
+
+      if (userSelectedIdx === null || userSelectedIdx === -1 || !userSelectedKey) {
+        totalUnattempted++;
+        return {
+          question_id: q._id,
+          question_type_ref: 'MockTestQuestion',
+          selected_option_index: null,
+          selected_option_key: null,
+          correct_option_index: correctIdx >= 0 ? correctIdx : 0,
+          correct_option_key: correctKey,
+          is_correct: false,
+          is_attempted: false,
+          is_marked_for_review: isMarked,
+          marks_awarded: 0,
+          section_name: q.section_name || 'General',
+          sub_section_name: q.sub_section_name || '',
+          instruction: q.instruction?.en || q.instruction?.hi || '',
+          question_image: q.question_image || '',
+          explanation: q.explanation?.en || q.explanation?.hi || '',
+          explanation_en: q.explanation?.en || '',
+          explanation_hi: q.explanation?.hi || '',
+          explanation_image: q.explanation?.image || '',
+        };
+      }
+
+      const isCorrect = userSelectedKey === correctKey;
+      if (isCorrect) {
+        totalCorrect++;
+        score += qPosMarks;
+      } else {
+        totalIncorrect++;
+        if (qNegMarks > 0) {
+          score -= qNegMarks;
+        }
+      }
+
+      return {
+        question_id: q._id,
+        question_type_ref: 'MockTestQuestion',
+        selected_option_index: userSelectedIdx,
+        selected_option_key: userSelectedKey,
+        correct_option_index: correctIdx >= 0 ? correctIdx : 0,
+        correct_option_key: correctKey,
+        is_correct: isCorrect,
+        is_attempted: true,
+        is_marked_for_review: isMarked,
+        marks_awarded: isCorrect ? qPosMarks : qNegMarks > 0 ? -qNegMarks : 0,
+        section_name: q.section_name || 'General',
+        sub_section_name: q.sub_section_name || '',
+        instruction: q.instruction?.en || q.instruction?.hi || '',
+        question_image: q.question_image || '',
+        explanation: q.explanation?.en || q.explanation?.hi || '',
+        explanation_en: q.explanation?.en || '',
+        explanation_hi: q.explanation?.hi || '',
+        explanation_image: q.explanation?.image || '',
+      };
+    }
+
+    // Fallback: Legacy public MCQ question evaluation
+    computedMaxScore += marksPerQ;
+    const selectedIndex = userResp.selected_option_index;
     let correctIndex = -1;
     if (Array.isArray(q.options)) {
       correctIndex = q.options.findIndex((opt) => opt.is_correct || opt.text === q.correct_answer);
@@ -419,6 +601,7 @@ export const submitTestAttempt = asyncHandler(async (req, res) => {
       totalUnattempted++;
       return {
         question_id: q._id,
+        question_type_ref: 'Question',
         selected_option_index: null,
         correct_option_index: correctIndex,
         is_correct: false,
@@ -426,6 +609,8 @@ export const submitTestAttempt = asyncHandler(async (req, res) => {
         is_marked_for_review: isMarked,
         marks_awarded: 0,
         explanation: q.ans_info || '',
+        ans_info_image: q.ans_info_image || '',
+        explanation_image: q.ans_info_image || '',
       };
     }
 
@@ -442,6 +627,7 @@ export const submitTestAttempt = asyncHandler(async (req, res) => {
 
     return {
       question_id: q._id,
+      question_type_ref: 'Question',
       selected_option_index: selectedIndex,
       correct_option_index: correctIndex,
       is_correct: isCorrect,
@@ -449,14 +635,17 @@ export const submitTestAttempt = asyncHandler(async (req, res) => {
       is_marked_for_review: isMarked,
       marks_awarded: isCorrect ? marksPerQ : negativeMark > 0 ? -negativeMark : 0,
       explanation: q.ans_info || '',
+      ans_info_image: q.ans_info_image || '',
+      explanation_image: q.ans_info_image || '',
     };
   });
 
   const totalQuestions = relevantQuestions.length || 1;
-  const maxPossibleScore =
-    relevantQuestions.length < (test.questions || []).length
+  const maxPossibleScore = test.has_dedicated_questions
+    ? (computedMaxScore || test.total_marks || totalQuestions * marksPerQ)
+    : (relevantQuestions.length < (test.questions || []).length
       ? relevantQuestions.length * marksPerQ
-      : test.total_marks || relevantQuestions.length * marksPerQ || 100;
+      : test.total_marks || relevantQuestions.length * marksPerQ || 100);
 
   const totalAttempted = totalCorrect + totalIncorrect;
   const accuracy = totalAttempted > 0 ? Number(((totalCorrect / totalAttempted) * 100).toFixed(1)) : 0;
@@ -474,7 +663,7 @@ export const submitTestAttempt = asyncHandler(async (req, res) => {
         linkedUserId = existingUser._id;
         if (!user_name && existingUser.name) finalUserName = existingUser.name;
       }
-    } catch (e) {}
+    } catch (e) { }
   }
 
   // Calculate user rank in real-time
@@ -626,9 +815,11 @@ export const getTestLeaderboard = asyncHandler(async (req, res) => {
     test = await MockTest.findOne({ slug: id }).populate('questions').lean();
   }
 
-  if (!test) {
+  if (!test || !canViewDoc(req, test)) {
     throw new ApiError(404, 'Mock test not found');
   }
+
+  const dedicatedQuestions = await enrichMockTestWithDedicatedBank(test);
 
   // Fetch all completed attempts for this test
   const queryFilter = {
@@ -657,7 +848,7 @@ export const getTestLeaderboard = asyncHandler(async (req, res) => {
   // Determine realistic max marks for this test/section
   let actualMaxScore = test.total_marks || 100;
   if (attempts.length > 0 && attempts[0].max_score) {
-    actualMaxScore = attempts[0].max_score;
+    actualMaxScore = Math.max(attempts[0].max_score, test.total_marks || 0, Math.ceil(attempts[0].score || 0)) || 100;
   } else if (Array.isArray(test.questions) && test.questions.length > 0) {
     const marksPerQ = Number(test.marks_per_question) || 1;
     let qCount = test.questions.length;
@@ -684,7 +875,7 @@ export const getTestLeaderboard = asyncHandler(async (req, res) => {
       avatar: att.user?.avatar || att.user?.image || '',
       language: att.language || test.medium || 'English',
       score: att.score,
-      max_score: att.max_score || actualMaxScore,
+      max_score: Math.max(att.max_score || 0, actualMaxScore, Math.ceil(att.score || 0)),
       accuracy: att.accuracy,
       percentage: att.percentage,
       time_spent_seconds: att.time_spent_seconds,
@@ -734,11 +925,137 @@ export const getTestLeaderboard = asyncHandler(async (req, res) => {
   );
 });
 
+/**
+ * Build a case-insensitive exact-match regex for a language filter, escaping metacharacters.
+ */
+function buildExactLanguageRegex(language) {
+  const escaped = String(language || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${escaped}$`, 'i');
+}
+
+/**
+ * Aggregate per-user leaderboard standings across distinct completed mock tests,
+ * taking each student's best attempt per test and summing both scores and true max marks.
+ */
+async function aggregateLeaderboardRankings({ matchQuery, userId, userEmail, limit = 100 }) {
+  const aggregated = await MockTestAttempt.aggregate([
+    { $match: matchQuery },
+    { $sort: { score: -1, accuracy: -1, time_spent_seconds: 1, completed_at: -1 } },
+    {
+      $group: {
+        _id: {
+          userKey: { $ifNull: ['$user', '$user_email'] },
+          test: '$test',
+        },
+        user_id: { $first: '$user' },
+        user_name: { $first: '$user_name' },
+        user_email: { $first: '$user_email' },
+        score: { $first: '$score' },
+        max_score: { $max: { $ifNull: ['$max_score', 0] } },
+        accuracy: { $first: '$accuracy' },
+        time_spent_seconds: { $first: '$time_spent_seconds' },
+        language: { $first: '$language' },
+        completed_at: { $max: '$completed_at' },
+      },
+    },
+    {
+      $lookup: {
+        from: 'mock_tests',
+        localField: '_id.test',
+        foreignField: '_id',
+        as: 'testDoc',
+      },
+    },
+    {
+      $addFields: {
+        resolved_max_score: {
+          $max: [
+            '$max_score',
+            { $ifNull: [{ $arrayElemAt: ['$testDoc.total_marks', 0] }, 0] },
+            { $ceil: '$score' },
+            1,
+          ],
+        },
+      },
+    },
+    {
+      $group: {
+        _id: '$_id.userKey',
+        user_id: { $first: '$user_id' },
+        user_name: { $first: '$user_name' },
+        user_email: { $first: '$user_email' },
+        total_score: { $sum: '$score' },
+        total_max_score: { $sum: '$resolved_max_score' },
+        avg_accuracy: { $avg: '$accuracy' },
+        tests_attempted: { $sum: 1 },
+        total_time_spent: { $sum: '$time_spent_seconds' },
+        latest_completed: { $max: '$completed_at' },
+        best_single_score: { $max: '$score' },
+        language: { $first: '$language' },
+      },
+    },
+    { $sort: { total_score: -1, avg_accuracy: -1, tests_attempted: -1, total_time_spent: 1 } },
+    { $limit: limit },
+  ]);
+
+  const userIds = aggregated.map((a) => a.user_id).filter(Boolean);
+  const users = await User.find({ _id: { $in: userIds } }).select('name email avatar image').lean();
+  const userMap = new Map(users.map((u) => [String(u._id), u]));
+
+  const rankings = aggregated.map((item, idx) => {
+    const u = item.user_id ? userMap.get(String(item.user_id)) : null;
+    const totalScore = Number((item.total_score || 0).toFixed(1));
+    const totalMax = Number(Math.max(item.total_max_score || 100, Math.ceil(totalScore), 1).toFixed(1));
+
+    return {
+      rank: idx + 1,
+      user_id: item.user_id || null,
+      user_name: u?.name || item.user_name || 'Student Aspirant',
+      user_email: u?.email || item.user_email || '',
+      avatar: u?.avatar || u?.image || '',
+      language: item.language || 'English',
+      total_score: totalScore,
+      max_score: totalMax,
+      total_max_score: totalMax,
+      avg_accuracy: Number((item.avg_accuracy || 0).toFixed(1)),
+      tests_attempted: item.tests_attempted,
+      total_time_spent: item.total_time_spent,
+      best_single_score: item.best_single_score,
+      latest_completed: item.latest_completed,
+      is_current_user:
+        Boolean(userId && item.user_id && String(item.user_id) === String(userId)) ||
+        Boolean(userEmail && item.user_email && item.user_email.toLowerCase() === userEmail),
+    };
+  });
+
+  const userRank = rankings.find((r) => r.is_current_user) || null;
+  const totalParticipants = Math.max(rankings.length, 1);
+  const highestScore = rankings.length > 0 ? rankings[0].total_score : 0;
+  const topMaxScore = rankings.length > 0 ? rankings[0].max_score : 100;
+  const avgAcc =
+    rankings.length > 0
+      ? Number((rankings.reduce((acc, cur) => acc + (cur.avg_accuracy || 0), 0) / rankings.length).toFixed(1))
+      : 0;
+
+  return {
+    rankings,
+    userRank,
+    stats: {
+      total_participants: totalParticipants,
+      highest_score: highestScore,
+      max_score: topMaxScore,
+      average_accuracy: avgAcc,
+    },
+    totalParticipants,
+  };
+}
+
 // Test Series Overall Leaderboard
 export const getSeriesLeaderboard = asyncHandler(async (req, res) => {
   const { seriesId } = req.params;
   const userId = req.user?._id || req.query.userId || req.query.user_id;
   const userEmail = (req.user?.email || req.query.email || '').toLowerCase().trim();
+  const { language } = req.query;
 
   let series;
   if (seriesId.match(/^[0-9a-fA-F]{24}$/)) {
@@ -751,54 +1068,17 @@ export const getSeriesLeaderboard = asyncHandler(async (req, res) => {
     throw new ApiError(404, 'Test series not found');
   }
 
-  // Aggregate user attempts across this series
-  const aggregatedAttempts = await MockTestAttempt.aggregate([
-    { $match: { series: series._id, status: 'completed' } },
-    {
-      $group: {
-        _id: { $ifNull: ['$user', '$user_email'] },
-        user_id: { $first: '$user' },
-        user_name: { $first: '$user_name' },
-        user_email: { $first: '$user_email' },
-        total_score: { $sum: '$score' },
-        avg_accuracy: { $avg: '$accuracy' },
-        tests_attempted: { $sum: 1 },
-        total_time_spent: { $sum: '$time_spent_seconds' },
-        latest_completed: { $max: '$completed_at' },
-      },
-    },
-    { $sort: { total_score: -1, avg_accuracy: -1, total_time_spent: 1 } },
-    { $limit: 50 },
-  ]);
+  const matchQuery = { series: series._id, status: 'completed' };
+  if (language && language !== 'all') {
+    matchQuery.language = buildExactLanguageRegex(language);
+  }
 
-  const userIds = aggregatedAttempts.map((a) => a.user_id).filter(Boolean);
-  const users = await User.find({ _id: { $in: userIds } }).select('name email avatar image').lean();
-  const userMap = new Map(users.map((u) => [String(u._id), u]));
-
-  let rankings = aggregatedAttempts.map((item, idx) => {
-    const u = item.user_id ? userMap.get(String(item.user_id)) : null;
-    return {
-      rank: idx + 1,
-      user_id: item.user_id || null,
-      user_name: u?.name || item.user_name || 'Student Aspirant',
-      user_email: u?.email || item.user_email || '',
-      avatar: u?.avatar || u?.image || '',
-      total_score: Number(item.total_score.toFixed(1)),
-      avg_accuracy: Number(item.avg_accuracy.toFixed(1)),
-      tests_attempted: item.tests_attempted,
-      total_time_spent: item.total_time_spent,
-      latest_completed: item.latest_completed,
-      is_current_user:
-        Boolean(userId && item.user_id && String(item.user_id) === String(userId)) ||
-        Boolean(userEmail && item.user_email && item.user_email.toLowerCase() === userEmail),
-    };
+  const { rankings, userRank, stats, totalParticipants } = await aggregateLeaderboardRankings({
+    matchQuery,
+    userId,
+    userEmail,
+    limit: 50,
   });
-
-  rankings.forEach((r, idx) => {
-    r.rank = idx + 1;
-  });
-
-  let userRank = rankings.find((r) => r.is_current_user) || null;
 
   res.status(200).json(
     new ApiResponse(
@@ -810,8 +1090,9 @@ export const getSeriesLeaderboard = asyncHandler(async (req, res) => {
           slug: series.slug,
           total_tests: series.total_tests,
         },
+        stats,
         leaderboard: rankings.slice(0, 50),
-        total_participants: Math.max(rankings.length, 1),
+        total_participants: totalParticipants,
         user_rank: userRank,
       },
       'Series leaderboard fetched successfully'
@@ -834,7 +1115,7 @@ export const getGlobalLeaderboard = asyncHandler(async (req, res) => {
   }
 
   if (language && language !== 'all') {
-    matchQuery.language = new RegExp(`^${language}$`, 'i');
+    matchQuery.language = buildExactLanguageRegex(language);
   }
 
   if (period === 'today') {
@@ -849,56 +1130,12 @@ export const getGlobalLeaderboard = asyncHandler(async (req, res) => {
     matchQuery.completed_at = { $gte: monthAgo };
   }
 
-  // Aggregate user attempts across the platform
-  const aggregated = await MockTestAttempt.aggregate([
-    { $match: matchQuery },
-    {
-      $group: {
-        _id: { $ifNull: ['$user', '$user_email'] },
-        user_id: { $first: '$user' },
-        user_name: { $first: '$user_name' },
-        user_email: { $first: '$user_email' },
-        total_score: { $sum: '$score' },
-        avg_accuracy: { $avg: '$accuracy' },
-        tests_attempted: { $sum: 1 },
-        total_time_spent: { $sum: '$time_spent_seconds' },
-        latest_completed: { $max: '$completed_at' },
-        best_single_score: { $max: '$score' },
-      },
-    },
-    { $sort: { total_score: -1, avg_accuracy: -1, tests_attempted: -1 } },
-    { $limit: 100 },
-  ]);
-
-  const userIds = aggregated.map((a) => a.user_id).filter(Boolean);
-  const users = await User.find({ _id: { $in: userIds } }).select('name email avatar image').lean();
-  const userMap = new Map(users.map((u) => [String(u._id), u]));
-
-  let rankings = aggregated.map((item, idx) => {
-    const u = item.user_id ? userMap.get(String(item.user_id)) : null;
-    return {
-      rank: idx + 1,
-      user_id: item.user_id || null,
-      user_name: u?.name || item.user_name || 'Student Aspirant',
-      user_email: u?.email || item.user_email || '',
-      avatar: u?.avatar || u?.image || '',
-      total_score: Number(item.total_score.toFixed(1)),
-      avg_accuracy: Number(item.avg_accuracy.toFixed(1)),
-      tests_attempted: item.tests_attempted,
-      total_time_spent: item.total_time_spent,
-      best_single_score: item.best_single_score,
-      latest_completed: item.latest_completed,
-      is_current_user:
-        Boolean(userId && item.user_id && String(item.user_id) === String(userId)) ||
-        Boolean(userEmail && item.user_email && item.user_email.toLowerCase() === userEmail),
-    };
+  const { rankings, userRank, stats, totalParticipants } = await aggregateLeaderboardRankings({
+    matchQuery,
+    userId,
+    userEmail,
+    limit: 100,
   });
-
-  rankings.forEach((r, idx) => {
-    r.rank = idx + 1;
-  });
-
-  let userRank = rankings.find((r) => r.is_current_user) || null;
 
   // Fetch all active series for the filter dropdown
   const allSeries = await MockTestSeries.find({ status: { $in: ['publish', 'published', 'Published'] } })
@@ -907,21 +1144,11 @@ export const getGlobalLeaderboard = asyncHandler(async (req, res) => {
     .limit(30)
     .lean();
 
-  const totalParticipants = Math.max(rankings.length, 1);
-  const highestScore = rankings.length > 0 ? rankings[0].total_score : 0;
-  const avgAcc = rankings.length > 0
-    ? Number((rankings.reduce((acc, cur) => acc + (cur.avg_accuracy || 0), 0) / rankings.length).toFixed(1))
-    : 0;
-
   res.status(200).json(
     new ApiResponse(
       200,
       {
-        stats: {
-          total_participants: totalParticipants,
-          highest_score: highestScore,
-          average_accuracy: avgAcc,
-        },
+        stats,
         leaderboard: rankings.slice(0, 50),
         total_participants: totalParticipants,
         user_rank: userRank,
@@ -942,10 +1169,21 @@ async function updateSeriesCounters(seriesId) {
         $or: [{ is_paid: false }, { is_free: true }],
         status: { $in: ['publish', 'published', 'Published'] },
       }),
-      MockTest.find({ series: seriesId }).select('questions').lean(),
+      MockTest.find({ series: seriesId }).select('_id questions total_questions').lean(),
     ]);
 
-    const totalQuestions = allTests.reduce((acc, t) => acc + (t.questions?.length || 0), 0);
+    const testIds = allTests.map((t) => t._id);
+    const dedicatedCounts = await MockTestQuestion.aggregate([
+      { $match: { test: { $in: testIds } } },
+      { $group: { _id: '$test', count: { $sum: 1 } } },
+    ]);
+    const dedicatedCountMap = new Map(dedicatedCounts.map((d) => [String(d._id), d.count]));
+
+    const totalQuestions = allTests.reduce((acc, t) => {
+      const dCount = dedicatedCountMap.get(String(t._id));
+      if (dCount !== undefined && dCount > 0) return acc + dCount;
+      return acc + (t.total_questions || t.questions?.length || 0);
+    }, 0);
 
     await MockTestSeries.findByIdAndUpdate(seriesId, {
       total_tests: totalTests,

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { useSession, signIn } from 'next-auth/react';
+import { useSession, signIn, getSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import {
   X,
@@ -14,6 +14,10 @@ import {
   Loader2,
   ArrowLeft,
 } from 'lucide-react';
+import {
+  ExploreInstituteCategoriesStep,
+  prefetchInstituteCategories,
+} from '@/components/InstituteCategorySelectModal';
 import {
   AnimatedUser,
   AnimatedMail,
@@ -30,6 +34,8 @@ import {
 import { useAuthModal } from '@/context/AuthModalContext';
 import { useToast } from '@/context/ToastContext';
 import { BACKEND_URL } from '@/utils/api';
+
+const EDU_ADMIN_REDIRECT_ROLES = new Set(['superadmin', 'admin', 'author', 'writer', 'editor']);
 
 export default function AuthModal() {
   const { isAuthModalOpen, closeAuthModal, authModalMode, setAuthModalMode, modalOptions } = useAuthModal();
@@ -81,8 +87,17 @@ export default function AuthModal() {
   const [successMsg, setSuccessMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
-  // Refs for OTP input boxes
+  // Refs for OTP input boxes & post-auth redirect timer
   const otpInputRefs = useRef([]);
+  const redirectTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
 
   // Fetch Superadmin Login & Registration settings
   useEffect(() => {
@@ -139,19 +154,49 @@ export default function AuthModal() {
     document.body.appendChild(script);
   }, []);
 
-  // Sync tab with context mode when opened
-  useEffect(() => {
-    if (isAuthModalOpen) {
-      setTab(authSettings.allowNewRegistrations === false ? 'login' : (authModalMode || 'register'));
-      setStep(1);
-      setErrorMsg('');
-      setSuccessMsg('');
-      setInfoMsg('');
-      setIsLoading(false);
-      setIsGoogleLoading(false);
-      setOtpDigits(['', '', '', '', '', '']);
+  // Sync tab & initial step cleanly when modal opens without cascading effect renders
+  const [prevOpenState, setPrevOpenState] = useState(false);
+  const [prevModalOpts, setPrevModalOpts] = useState(modalOptions);
+  const [prevSessionEmail, setPrevSessionEmail] = useState(session?.user?.email || '');
+
+  if (
+    isAuthModalOpen &&
+    (!prevOpenState || modalOptions !== prevModalOpts)
+  ) {
+    setPrevOpenState(true);
+    setPrevModalOpts(modalOptions);
+    setTab(authSettings.allowNewRegistrations === false ? 'login' : (authModalMode || 'register'));
+    setStep(modalOptions?.initialStep || 1);
+    setErrorMsg('');
+    setSuccessMsg('');
+    setInfoMsg('');
+    setIsLoading(false);
+    setIsGoogleLoading(false);
+    setOtpDigits(['', '', '', '', '', '']);
+    if (session?.user) {
+      if (session.user.name) setFullName(session.user.name);
+      if (session.user.email) setEmail(session.user.email);
+      if (session.user.phone) setPhone(session.user.phone);
+      setPrevSessionEmail(session.user.email || '');
     }
-  }, [isAuthModalOpen, authModalMode, authSettings.allowNewRegistrations]);
+  } else if (!isAuthModalOpen && prevOpenState) {
+    setPrevOpenState(false);
+  } else if (
+    isAuthModalOpen &&
+    session?.user?.email &&
+    session.user.email !== prevSessionEmail
+  ) {
+    setPrevSessionEmail(session.user.email);
+    if (session.user.name) setFullName(session.user.name);
+    if (session.user.email) setEmail(session.user.email);
+    if (session.user.phone) setPhone(session.user.phone);
+  }
+
+  useEffect(() => {
+    if (isAuthModalOpen && modalOptions?.nextStep === 'institute-categories') {
+      prefetchInstituteCategories();
+    }
+  }, [isAuthModalOpen, modalOptions?.nextStep]);
 
   // Resend Countdown Timer
   useEffect(() => {
@@ -178,6 +223,107 @@ export default function AuthModal() {
     setErrorMsg('');
     setSuccessMsg('');
     setInfoMsg('');
+  };
+
+  // Resolve authenticated user role from payload or fresh NextAuth session and route staff roles to /edu-admin
+  const completeAuthSuccess = async ({
+    knownRole = '',
+    inlineMessage,
+    toastTitle,
+    toastMessage,
+    toastDuration = 5000,
+  }) => {
+    let resolvedRole = String(knownRole || '').toLowerCase().trim();
+    if (!resolvedRole) {
+      try {
+        const freshSession = await getSession();
+        resolvedRole = String(freshSession?.user?.role || '').toLowerCase().trim();
+      } catch {
+        resolvedRole = '';
+      }
+    }
+
+    let storedRedirect = null;
+    try {
+      storedRedirect = sessionStorage.getItem('em_post_auth_redirect');
+    } catch (e) { }
+
+    const isInstituteSource = modalOptions?.source === 'institute' || Boolean(modalOptions?.preventRedirect);
+    const hasCategoryNextStep = modalOptions?.nextStep === 'institute-categories';
+    const isCategoryListingSource = modalOptions?.source === 'institute-categories' && !hasCategoryNextStep;
+    const targetUrl = isInstituteSource ? null : (modalOptions?.callbackUrl || storedRedirect);
+    const hasExplicitCallback = Boolean(targetUrl || modalOptions?.onSuccess);
+    const shouldRedirectToAdmin = !isInstituteSource && !hasCategoryNextStep && !hasExplicitCallback && EDU_ADMIN_REDIRECT_ROLES.has(resolvedRole);
+
+    setSuccessMsg(
+      isInstituteSource
+        ? 'Registration successful! Your enquiry has been registered.'
+        : hasCategoryNextStep
+          ? 'Registration successful! Loading Explore Institute Categories...'
+          : isCategoryListingSource
+            ? 'Registration successful! Taking you to Explore Institute Categories...'
+            : hasExplicitCallback
+              ? (targetUrl?.includes('institute-categories')
+                ? 'Sign in successful! Redirecting to Institute Categories...'
+                : 'Authentication successful! Redirecting...')
+              : inlineMessage(shouldRedirectToAdmin)
+    );
+    showToast({
+      type: 'success',
+      title: isInstituteSource
+        ? '🎉 Welcome to Education Masters!'
+        : hasCategoryNextStep || isCategoryListingSource
+          ? '🎉 Registration Successful!'
+          : toastTitle,
+      message: isInstituteSource
+        ? 'Account registered successfully! Your enquiry is registered.'
+        : hasCategoryNextStep
+          ? 'Now select your institute category to continue listing.'
+          : isCategoryListingSource
+            ? 'Select your institute category below to start listing your academy.'
+            : hasExplicitCallback
+              ? (targetUrl?.includes('institute-categories')
+                ? 'Welcome! Taking you to Explore Institute Categories...'
+                : 'Authentication successful!')
+              : toastMessage(shouldRedirectToAdmin),
+      duration: isInstituteSource ? 3500 : toastDuration,
+    });
+
+    if (redirectTimerRef.current) {
+      clearTimeout(redirectTimerRef.current);
+    }
+    redirectTimerRef.current = setTimeout(() => {
+      if (hasCategoryNextStep) {
+        try {
+          sessionStorage.removeItem('em_post_auth_redirect');
+        } catch (e) { }
+        clearMessages();
+        setStep(3);
+        return;
+      }
+
+      closeAuthModal(true);
+      try {
+        sessionStorage.removeItem('em_post_auth_redirect');
+      } catch (e) { }
+
+      if (isInstituteSource) {
+        if (typeof modalOptions?.onSuccess === 'function') {
+          modalOptions.onSuccess();
+        }
+        return;
+      }
+
+      if (typeof modalOptions?.onSuccess === 'function') {
+        modalOptions.onSuccess();
+      } else if (targetUrl) {
+        router.push(targetUrl);
+      } else if (shouldRedirectToAdmin) {
+        router.push('/edu-admin');
+      } else {
+        router.refresh();
+      }
+    }, isInstituteSource || isCategoryListingSource || hasCategoryNextStep ? 300 : 600);
   };
 
   // ----------------------------------------------------
@@ -216,6 +362,7 @@ export default function AuthModal() {
                       name: profile.name || profile.email.split('@')[0],
                       google_id: profile.sub,
                       image: profile.picture || '',
+                      registration_path: typeof window !== 'undefined' ? (window.location.pathname + window.location.search) : '/',
                     }),
                   });
 
@@ -232,49 +379,49 @@ export default function AuthModal() {
 
                       if (loginResult?.ok) {
                         const userName = data.data.user?.name || profile.name || 'Student';
-                        setSuccessMsg(`Google sign-in successful! Welcome back, ${userName}.`);
-                        showToast({
-                          type: 'success',
-                          title: '🎉 Google Login Successful!',
-                          message: `Welcome back, ${userName}! All MCQs and AI Performance features unlocked.`,
-                          duration: 6000,
+                        await completeAuthSuccess({
+                          knownRole: data.data.user?.role,
+                          inlineMessage: (isAdminRedirect) =>
+                            isAdminRedirect
+                              ? `Google sign-in successful! Redirecting to Edu-Admin, ${userName}...`
+                              : `Google sign-in successful! Welcome back, ${userName}.`,
+                          toastTitle: '🎉 Google Login Successful!',
+                          toastMessage: (isAdminRedirect) =>
+                            isAdminRedirect
+                              ? `Welcome back, ${userName}! Opening Edu-Admin panel...`
+                              : `Welcome back, ${userName}! All MCQs and AI Performance features unlocked.`,
+                          toastDuration: 6000,
                         });
-
-                        setTimeout(() => {
-                          closeAuthModal(true);
-                          router.refresh();
-                          if (modalOptions?.onSuccess) modalOptions.onSuccess();
-                        }, 600);
                         return;
                       }
                     }
 
-                      // If OTP is requested (e.g. for new Google users or unverified accounts)
-                      if (data.data?.requiresOtp) {
-                        setGoogleUser({
-                          email: profile.email,
-                          name: profile.name,
-                          google_id: profile.sub,
-                        });
-                        setIsGoogleFlow(true);
-                        setOtpUserId(data.data?.userId || '');
-                        setOtpUserEmail(profile.email);
-                        const receivedPhone = data.data?.phone || phone || '';
-                        setOtpUserPhone(receivedPhone);
-                        if (receivedPhone) setPhone(receivedPhone);
-                        if (data.data?.otpChannel) setActiveOtpChannel(data.data.otpChannel);
-                        if (data.data?.otpPreview) setOtpPreview(data.data.otpPreview);
+                    // If OTP is requested (e.g. for new Google users or unverified accounts)
+                    if (data.data?.requiresOtp) {
+                      setGoogleUser({
+                        email: profile.email,
+                        name: profile.name,
+                        google_id: profile.sub,
+                      });
+                      setIsGoogleFlow(true);
+                      setOtpUserId(data.data?.userId || '');
+                      setOtpUserEmail(profile.email);
+                      const receivedPhone = data.data?.phone || phone || '';
+                      setOtpUserPhone(receivedPhone);
+                      if (receivedPhone) setPhone(receivedPhone);
+                      if (data.data?.otpChannel) setActiveOtpChannel(data.data.otpChannel);
+                      if (data.data?.otpPreview) setOtpPreview(data.data.otpPreview);
 
-                        setStep(2);
-                        setResendTimer(45);
-                        setCanResend(false);
-                        setInfoMsg(data.message || 'Please verify mobile number to activate account.');
-                        showToast({
-                          type: 'info',
-                          title: 'Mobile Verification Required',
-                          message: data.message || 'Please verify your mobile number to complete registration.',
-                        });
-                      }
+                      setStep(2);
+                      setResendTimer(45);
+                      setCanResend(false);
+                      setInfoMsg(data.message || 'Please verify mobile number to activate account.');
+                      showToast({
+                        type: 'info',
+                        title: 'Mobile Verification Required',
+                        message: data.message || 'Please verify your mobile number to complete registration.',
+                      });
+                    }
                   } else {
                     const err = data.message || 'Google authentication failed.';
                     setErrorMsg(err);
@@ -314,7 +461,10 @@ export default function AuthModal() {
     }
 
     // Fallback: NextAuth standard Google redirect/popup
-    signIn('google', { redirect: false })
+    signIn('google', {
+      redirect: false,
+      ...(modalOptions?.callbackUrl ? { callbackUrl: modalOptions.callbackUrl } : {}),
+    })
       .catch(() => {
         setErrorMsg('Google Sign-In is initializing. You can sign up instantly using the form below.');
       })
@@ -329,6 +479,19 @@ export default function AuthModal() {
   const handleFormSubmit = async (e) => {
     e.preventDefault();
     clearMessages();
+
+    // If user is already authenticated in this session and submitting an institute enquiry
+    if (session?.user && (modalOptions?.source === 'institute' || modalOptions?.preventRedirect)) {
+      setIsLoading(true);
+      await completeAuthSuccess({
+        knownRole: session.user.role,
+        inlineMessage: () => 'Enquiry registered successfully!',
+        toastTitle: '🎉 Enquiry Submitted!',
+        toastMessage: () => 'Your enquiry has been registered with the institute.',
+        toastDuration: 4000,
+      });
+      return;
+    }
 
     if (tab === 'register') {
       // 1. Dynamic Check: Is registration allowed?
@@ -382,6 +545,7 @@ export default function AuthModal() {
             email: email.trim().toLowerCase(),
             phone: cleanPhone || '',
             password,
+            registration_path: typeof window !== 'undefined' ? (window.location.pathname + window.location.search) : '/',
           }),
         });
 
@@ -398,19 +562,19 @@ export default function AuthModal() {
 
             if (loginResult?.ok) {
               const userName = data.data.user?.name || fullName.trim() || 'Student';
-              setSuccessMsg(`Welcome, ${userName}! Your account has been created.`);
-              showToast({
-                type: 'success',
-                title: '🎉 Welcome to Education Masters!',
-                message: `Account created successfully! Full portal access unlocked.`,
-                duration: 6000,
+              await completeAuthSuccess({
+                knownRole: data.data.user?.role,
+                inlineMessage: (isAdminRedirect) =>
+                  isAdminRedirect
+                    ? `Welcome, ${userName}! Redirecting to Edu-Admin...`
+                    : `Welcome, ${userName}! Your account has been created.`,
+                toastTitle: '🎉 Welcome to Education Masters!',
+                toastMessage: (isAdminRedirect) =>
+                  isAdminRedirect
+                    ? 'Account activated! Opening Edu-Admin panel...'
+                    : 'Account created successfully! Full portal access unlocked.',
+                toastDuration: 6000,
               });
-
-              setTimeout(() => {
-                closeAuthModal(true);
-                router.refresh();
-                if (modalOptions?.onSuccess) modalOptions.onSuccess();
-              }, 600);
               return;
             }
           }
@@ -485,19 +649,18 @@ export default function AuthModal() {
         });
 
         if (result?.ok) {
-          setSuccessMsg('Login successful! Welcome back.');
-          showToast({
-            type: 'success',
-            title: '🎉 Welcome Back!',
-            message: 'Login successful! Enjoy unlimited practice and AI features.',
-            duration: 5000,
+          await completeAuthSuccess({
+            inlineMessage: (isAdminRedirect) =>
+              isAdminRedirect
+                ? 'Login successful! Redirecting to Edu-Admin...'
+                : 'Login successful! Welcome back.',
+            toastTitle: '🎉 Welcome Back!',
+            toastMessage: (isAdminRedirect) =>
+              isAdminRedirect
+                ? 'Login successful! Opening Edu-Admin panel...'
+                : 'Login successful! Enjoy unlimited practice and AI features.',
+            toastDuration: 5000,
           });
-
-          setTimeout(() => {
-            closeAuthModal(true);
-            router.refresh();
-            if (modalOptions?.onSuccess) modalOptions.onSuccess();
-          }, 600);
         } else {
           const errText = result?.error || 'Invalid email or password';
           const isInactive =
@@ -730,19 +893,18 @@ export default function AuthModal() {
       });
 
       if (result?.ok) {
-        setSuccessMsg('Phone verified & Account Activated! Welcome to Education Masters.');
-        showToast({
-          type: 'success',
-          title: '🎉 Account Activated!',
-          message: 'Phone verified successfully. Welcome to Education Masters!',
-          duration: 6000,
+        await completeAuthSuccess({
+          inlineMessage: (isAdminRedirect) =>
+            isAdminRedirect
+              ? 'Account activated! Redirecting to Edu-Admin...'
+              : 'Phone verified & Account Activated! Welcome to Education Masters.',
+          toastTitle: '🎉 Account Activated!',
+          toastMessage: (isAdminRedirect) =>
+            isAdminRedirect
+              ? 'Verification complete! Opening Edu-Admin panel...'
+              : 'Phone verified successfully. Welcome to Education Masters!',
+          toastDuration: 6000,
         });
-
-        setTimeout(() => {
-          closeAuthModal(true);
-          router.refresh();
-          if (modalOptions?.onSuccess) modalOptions.onSuccess();
-        }, 600);
       } else {
         const err = result?.error || 'Invalid or expired OTP. Please try again.';
         setErrorMsg(err);
@@ -759,50 +921,84 @@ export default function AuthModal() {
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 md:p-6 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
+  const isBlankBackdrop = Boolean(modalOptions?.blankBackdrop);
+  const isRegistrationOnly = Boolean(modalOptions?.registrationOnly);
+  const hideContextBanner = Boolean(modalOptions?.hideContextBanner);
+  const disableBackdropClose = Boolean(
+    isMandatory || isBlankBackdrop || modalOptions?.disableBackdropClose
+  );
+  const isCategoryStep = step === 3;
 
-      {/* Background Click to Dismiss (Only if not mandatory/locked) */}
+  return (
+    <div
+      className={`fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-5 md:p-8 overflow-y-auto animate-in fade-in duration-200 ${isBlankBackdrop
+          ? 'bg-gradient-to-b from-slate-50 via-white to-slate-100'
+          : 'bg-slate-950/80 backdrop-blur-md'
+        }`}
+    >
+
+      {/* Background Click to Dismiss (Disabled for mandatory/blankBackdrop/cross-only modals) */}
       <div
-        className="absolute inset-0"
-        onClick={isMandatory ? undefined : () => closeAuthModal(false)}
+        className="fixed inset-0"
+        onClick={disableBackdropClose ? undefined : () => closeAuthModal(false)}
       />
 
-      {/* Main Modal Card (Sleek, perfectly proportioned, and responsive) */}
-      <div className="relative w-full max-w-[440px] sm:max-w-[480px] bg-white rounded-2xl sm:rounded-3xl shadow-[0_20px_60px_-15px_rgba(15,23,42,0.35),0_0_0_1px_rgba(226,232,240,0.9)] flex flex-col max-h-[92dvh] sm:max-h-[90vh] overflow-hidden z-10 animate-in zoom-in-95 duration-200">
-
-        {/* Header Section (Fixed at Top, Never Scrolls Away) */}
-        <div className="relative px-5 sm:px-6 py-3 sm:py-3.5 flex items-center justify-between border-b border-slate-100 bg-white/95 backdrop-blur-xs shrink-0 z-20">
-          <div className="flex items-center">
-            <img
-              src="/logo.webp"
-              alt="Education Masters"
-              className="h-7.5 sm:h-8.5 w-auto object-contain hover:scale-102 transition-transform duration-200"
+      {isCategoryStep ? (
+        /* Standalone Wide Explore Institute Categories Card inside the white window (No logo, no steps, mobile-friendly) */
+        <div
+          className={`relative w-full max-w-[1320px] min-h-[75dvh] sm:min-h-[600px] max-h-[94dvh] sm:max-h-[90vh] bg-white rounded-2xl sm:rounded-3xl flex flex-col overflow-hidden z-10 animate-in fade-in zoom-in-95 duration-200 ${isBlankBackdrop
+              ? 'shadow-[0_24px_70px_-18px_rgba(15,23,42,0.16),0_0_0_1px_rgba(226,232,240,0.95)]'
+              : 'shadow-[0_20px_60px_-15px_rgba(15,23,42,0.35),0_0_0_1px_rgba(226,232,240,0.9)]'
+            }`}
+        >
+          <div className="p-4 sm:p-7 lg:p-9 flex-1 overflow-y-auto overscroll-contain custom-scrollbar">
+            <ExploreInstituteCategoriesStep
+              onClose={() => closeAuthModal(false)}
+              onAfterNavigate={() => closeAuthModal(true)}
             />
           </div>
-
-          {/* Locked Badge if Mandatory, or Close Button if Normal */}
-          {isMandatory ? (
-            <div className="flex items-center gap-1.5 px-3 py-1 bg-amber-500/10 text-amber-900 rounded-full border border-amber-300/80 text-xs font-bold tracking-tight shadow-2xs">
-              <AnimatedLock size={12} className="text-amber-600 shrink-0" />
-              <span>Free Sign In Required</span>
-            </div>
-          ) : (
-            <button
-              onClick={() => closeAuthModal(false)}
-              className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 active:bg-slate-200 transition-all duration-150 cursor-pointer flex items-center justify-center"
-              aria-label="Close"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          )}
         </div>
+      ) : (
+        /* Main Registration / Login Modal Card */
+        <div
+          className={`relative w-full max-w-[440px] sm:max-w-[480px] bg-white rounded-2xl sm:rounded-3xl flex flex-col max-h-[92dvh] sm:max-h-[90vh] overflow-hidden z-10 animate-in zoom-in-95 duration-200 ${isBlankBackdrop
+              ? 'shadow-[0_24px_70px_-18px_rgba(15,23,42,0.16),0_0_0_1px_rgba(226,232,240,0.95)]'
+              : 'shadow-[0_20px_60px_-15px_rgba(15,23,42,0.35),0_0_0_1px_rgba(226,232,240,0.9)]'
+            }`}
+        >
+
+          {/* Header Section (Fixed at Top, Never Scrolls Away) */}
+          <div className="relative px-5 sm:px-6 py-3 sm:py-3.5 flex items-center justify-between gap-3 border-b border-slate-100 bg-white/95 backdrop-blur-xs shrink-0 z-20">
+            <div className="flex items-center shrink-0">
+              <img
+                src="/logo.webp"
+                alt="Education Masters"
+                className="h-7.5 sm:h-8.5 w-auto object-contain hover:scale-102 transition-transform duration-200"
+              />
+            </div>
+
+            {/* Locked Badge if Mandatory, or Close Button if Normal */}
+            {isMandatory ? (
+              <div className="flex items-center gap-1.5 px-3 py-1 bg-amber-500/10 text-amber-900 rounded-full border border-amber-300/80 text-xs font-bold tracking-tight shadow-2xs">
+                <AnimatedLock size={12} className="text-amber-600 shrink-0" />
+                <span>Free Sign In Required</span>
+              </div>
+            ) : (
+              <button
+                onClick={() => closeAuthModal(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 active:bg-slate-200 transition-all duration-150 cursor-pointer flex items-center justify-center"
+                aria-label="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            )}
+          </div>
 
         {/* Modal Scrollable Body */}
         <div className="px-5 sm:px-6 py-3.5 sm:py-4 flex-1 overflow-y-auto overscroll-contain space-y-3 sm:space-y-3.5 no-scrollbar">
 
           {/* Mandatory Lock Context Banner with Feature Value Pills */}
-          {isMandatory && (
+          {!hideContextBanner && (isMandatory || Boolean(modalOptions?.title)) && (
             <div className="p-3 sm:p-3.5 rounded-xl sm:rounded-2xl bg-gradient-to-r from-blue-50/95 via-indigo-50/80 to-blue-50/95 border border-blue-200/90 flex flex-col gap-2 animate-in fade-in slide-in-from-top-1 duration-200 shadow-2xs">
               <div className="flex items-start gap-2.5">
                 <div className="w-7.5 h-7.5 sm:w-8.5 sm:h-8.5 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-blue-500/25 mt-0.5">
@@ -813,22 +1009,38 @@ export default function AuthModal() {
                     {modalOptions?.title || '🔐 Free Sign In Required'}
                   </p>
                   <p className="text-[11px] sm:text-xs text-blue-900/85 leading-relaxed mt-0.5">
-                    {modalOptions?.subtitle || 'Please create a free account or log in to continue practicing questions and access Edu AI Analytics.'}
+                    {modalOptions?.subtitle || 'Please create a free account or log in to continue.'}
                   </p>
                 </div>
               </div>
 
               {/* Instant Benefit Badges */}
               <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-blue-200/70">
-                <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-blue-800 bg-white/90 px-2 py-0.5 rounded-full border border-blue-200 shadow-2xs">
-                  <AnimatedZap size={11} className="text-blue-600" /> Unlimited MCQs
-                </span>
-                <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-indigo-800 bg-white/90 px-2 py-0.5 rounded-full border border-indigo-200 shadow-2xs">
-                  <AnimatedSparkles size={11} className="text-indigo-600" /> AI Diagnostics
-                </span>
-                <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-emerald-800 bg-white/90 px-2 py-0.5 rounded-full border border-emerald-200 shadow-2xs">
-                  <AnimatedCheckCircle size={11} className="text-emerald-600" /> 100% Free
-                </span>
+                {modalOptions?.source === 'institute' ? (
+                  <>
+                    <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-blue-800 bg-white/90 px-2 py-0.5 rounded-full border border-blue-200 shadow-2xs">
+                      <AnimatedZap size={11} className="text-blue-600" /> Direct Callback
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-indigo-800 bg-white/90 px-2 py-0.5 rounded-full border border-indigo-200 shadow-2xs">
+                      <AnimatedShieldCheck size={11} className="text-indigo-600" /> Verified Institute
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-emerald-800 bg-white/90 px-2 py-0.5 rounded-full border border-emerald-200 shadow-2xs">
+                      <AnimatedCheckCircle size={11} className="text-emerald-600" /> 100% Free
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-blue-800 bg-white/90 px-2 py-0.5 rounded-full border border-blue-200 shadow-2xs">
+                      <AnimatedZap size={11} className="text-blue-600" /> Unlimited MCQs
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-indigo-800 bg-white/90 px-2 py-0.5 rounded-full border border-indigo-200 shadow-2xs">
+                      <AnimatedSparkles size={11} className="text-indigo-600" /> AI Diagnostics
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-emerald-800 bg-white/90 px-2 py-0.5 rounded-full border border-emerald-200 shadow-2xs">
+                      <AnimatedCheckCircle size={11} className="text-emerald-600" /> 100% Free
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -861,42 +1073,57 @@ export default function AuthModal() {
           {step === 1 && (
             <div className="space-y-3 sm:space-y-3.5">
 
-              {/* Segmented Tab Switcher */}
-              <div className="flex p-1 bg-slate-100/90 rounded-xl sm:rounded-2xl border border-slate-200/70 shadow-inner">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab('register');
-                    clearMessages();
-                  }}
-                  className={`group flex-1 py-2 sm:py-2 rounded-lg sm:rounded-xl font-bold text-xs sm:text-sm transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer ${tab === 'register'
-                    ? 'bg-white text-blue-600 shadow-xs border border-slate-200/50'
-                    : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                >
-                  <AnimatedUser size={15} className={tab === 'register' ? 'text-blue-600' : 'text-slate-400'} />
-                  <span>Create Account</span>
-                  {authSettings.allowNewRegistrations === false && (
-                    <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 font-extrabold uppercase tracking-tight">
-                      Paused
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab('login');
-                    clearMessages();
-                  }}
-                  className={`group flex-1 py-2 sm:py-2 rounded-lg sm:rounded-xl font-bold text-xs sm:text-sm transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer ${tab === 'login'
-                    ? 'bg-white text-blue-600 shadow-xs border border-slate-200/50'
-                    : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                >
-                  <AnimatedLogIn size={15} className={tab === 'login' ? 'text-blue-600' : 'text-slate-400'} />
-                  <span>Sign In</span>
-                </button>
-              </div>
+              {/* Registration-only Heading OR Standard Segmented Tab Switcher */}
+              {isRegistrationOnly ? (
+                <div className="pb-1">
+                  <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
+                    {tab === 'register'
+                      ? (modalOptions?.formHeading || 'Create Your Account')
+                      : 'Sign In to Continue'}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                    {tab === 'register'
+                      ? (modalOptions?.formSubheading || 'Complete quick registration to continue.')
+                      : 'Sign in with your existing account to select a category and begin listing.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="flex p-1 bg-slate-100/90 rounded-xl sm:rounded-2xl border border-slate-200/70 shadow-inner">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('register');
+                      clearMessages();
+                    }}
+                    className={`group flex-1 py-2 sm:py-2 rounded-lg sm:rounded-xl font-bold text-xs sm:text-sm transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer ${tab === 'register'
+                      ? 'bg-white text-blue-600 shadow-xs border border-slate-200/50'
+                      : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                  >
+                    <AnimatedUser size={15} className={tab === 'register' ? 'text-blue-600' : 'text-slate-400'} />
+                    <span>Create Account</span>
+                    {authSettings.allowNewRegistrations === false && (
+                      <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 font-extrabold uppercase tracking-tight">
+                        Paused
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('login');
+                      clearMessages();
+                    }}
+                    className={`group flex-1 py-2 sm:py-2 rounded-lg sm:rounded-xl font-bold text-xs sm:text-sm transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer ${tab === 'login'
+                      ? 'bg-white text-blue-600 shadow-xs border border-slate-200/50'
+                      : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                  >
+                    <AnimatedLogIn size={15} className={tab === 'login' ? 'text-blue-600' : 'text-slate-400'} />
+                    <span>Sign In</span>
+                  </button>
+                </div>
+              )}
 
               {/* If Registration is paused and user is on 'register' tab */}
               {tab === 'register' && authSettings.allowNewRegistrations === false ? (
@@ -1007,23 +1234,22 @@ export default function AuthModal() {
                                 )}
                               </label>
                               <span
-                                className={`text-[9.5px] font-bold px-1.5 py-0.2 rounded border ${
-                                  authSettings.manualRegistrationOtpMode === 'whatsapp'
-                                    ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-                                    : authSettings.manualRegistrationOtpMode === 'both'
+                                className={`text-[9.5px] font-bold px-1.5 py-0.2 rounded border ${authSettings.manualRegistrationOtpMode === 'whatsapp'
+                                  ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                                  : authSettings.manualRegistrationOtpMode === 'both'
                                     ? 'text-purple-700 bg-purple-50 border-purple-200'
                                     : authSettings.manualRegistrationOtpMode === 'email'
-                                    ? 'text-blue-700 bg-blue-50 border-blue-200'
-                                    : 'text-slate-600 bg-slate-100 border-slate-200'
-                                }`}
+                                      ? 'text-blue-700 bg-blue-50 border-blue-200'
+                                      : 'text-slate-600 bg-slate-100 border-slate-200'
+                                  }`}
                               >
                                 {authSettings.manualRegistrationOtpMode === 'whatsapp'
                                   ? 'WhatsApp OTP'
                                   : authSettings.manualRegistrationOtpMode === 'both'
-                                  ? 'WhatsApp & Email OTP'
-                                  : authSettings.manualRegistrationOtpMode === 'email'
-                                  ? 'Email OTP Only'
-                                  : 'Direct Sign In'}
+                                    ? 'WhatsApp & Email OTP'
+                                    : authSettings.manualRegistrationOtpMode === 'email'
+                                      ? 'Email OTP Only'
+                                      : ''}
                               </span>
                             </div>
                             <div className="group relative flex items-center">
@@ -1086,44 +1312,46 @@ export default function AuthModal() {
                       </div>
                     )}
 
-                    {/* Password Field */}
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[11.5px] sm:text-xs font-bold text-slate-700">
-                          Password <span className="text-rose-500">*</span>
-                        </label>
-                        {tab === 'login' && (
+                    {/* Password Field (hidden if already logged in for institute enquiry) */}
+                    {(!session?.user || !(modalOptions?.source === 'institute' || modalOptions?.preventRedirect)) && (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11.5px] sm:text-xs font-bold text-slate-700">
+                            Password <span className="text-rose-500">*</span>
+                          </label>
+                          {tab === 'login' && (
+                            <button
+                              type="button"
+                              onClick={() => alert('Please contact administrator to reset password or sign in with Google.')}
+                              className="text-[10.5px] sm:text-[11px] font-semibold text-blue-600 hover:text-blue-800 transition cursor-pointer"
+                            >
+                              Forgot password?
+                            </button>
+                          )}
+                        </div>
+                        <div className="group relative flex items-center">
+                          <div className="absolute left-3 flex items-center justify-center text-slate-400 group-focus-within:text-blue-600 transition-colors pointer-events-none">
+                            <AnimatedLock size={15} />
+                          </div>
+                          <input
+                            type={showPassword ? 'text' : 'password'}
+                            required={!session?.user}
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            placeholder={tab === 'register' ? 'Create password (min 6 chars)' : 'Enter your password'}
+                            className="w-full bg-slate-50/80 hover:bg-slate-50 focus:bg-white text-slate-900 placeholder-slate-400 text-xs sm:text-sm pl-9 pr-9 py-2 sm:py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-100 transition-all font-medium"
+                          />
                           <button
                             type="button"
-                            onClick={() => alert('Please contact administrator to reset password or sign in with Google.')}
-                            className="text-[10.5px] sm:text-[11px] font-semibold text-blue-600 hover:text-blue-800 transition cursor-pointer"
+                            onClick={() => setShowPassword(!showPassword)}
+                            className="absolute right-3 text-slate-400 hover:text-slate-600 active:scale-90 transition p-1 cursor-pointer"
+                            aria-label={showPassword ? 'Hide password' : 'Show password'}
                           >
-                            Forgot password?
+                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                           </button>
-                        )}
-                      </div>
-                      <div className="group relative flex items-center">
-                        <div className="absolute left-3 flex items-center justify-center text-slate-400 group-focus-within:text-blue-600 transition-colors pointer-events-none">
-                          <AnimatedLock size={15} />
                         </div>
-                        <input
-                          type={showPassword ? 'text' : 'password'}
-                          required
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder={tab === 'register' ? 'Create password (min 6 chars)' : 'Enter your password'}
-                          className="w-full bg-slate-50/80 hover:bg-slate-50 focus:bg-white text-slate-900 placeholder-slate-400 text-xs sm:text-sm pl-9 pr-9 py-2 sm:py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-100 transition-all font-medium"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="absolute right-3 text-slate-400 hover:text-slate-600 active:scale-90 transition p-1 cursor-pointer"
-                          aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        >
-                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
                       </div>
-                    </div>
+                    )}
 
                     {/* Disclaimer Note */}
                     {tab === 'register' && (
@@ -1131,10 +1359,10 @@ export default function AuthModal() {
                         {authSettings.manualRegistrationOtpMode === 'none'
                           ? 'By signing up, you agree to Education Masters Terms. Your account activates immediately with instant access.'
                           : authSettings.manualRegistrationOtpMode === 'email'
-                          ? 'By signing up, you agree to Education Masters Terms. In Step 2, a 6-digit OTP sent to your email verifies your account.'
-                          : authSettings.manualRegistrationOtpMode === 'both'
-                          ? 'By signing up, you agree to Education Masters Terms. In Step 2, a 6-digit OTP sent to WhatsApp and Email activates your account.'
-                          : 'By signing up, you agree to Education Masters Terms. In Step 2, a 6-digit OTP sent to WhatsApp verifies your account.'}
+                            ? 'By signing up, you agree to Education Masters Terms. In Step 2, a 6-digit OTP sent to your email verifies your account.'
+                            : authSettings.manualRegistrationOtpMode === 'both'
+                              ? 'By signing up, you agree to Education Masters Terms. In Step 2, a 6-digit OTP sent to WhatsApp and Email activates your account.'
+                              : 'By signing up, you agree to Education Masters Terms. In Step 2, a 6-digit OTP sent to WhatsApp verifies your account.'}
                       </p>
                     )}
 
@@ -1152,20 +1380,56 @@ export default function AuthModal() {
                       ) : (
                         <>
                           <span>
-                            {tab === 'register'
-                              ? authSettings.manualRegistrationOtpMode === 'whatsapp'
-                                ? 'Continue & Send WhatsApp OTP'
-                                : authSettings.manualRegistrationOtpMode === 'email'
-                                ? 'Continue & Send Email OTP'
-                                : authSettings.manualRegistrationOtpMode === 'both'
-                                ? 'Continue & Send Dual OTP'
-                                : 'Create Account & Sign In'
-                              : 'Sign In to Portal'}
+                            {session?.user && (modalOptions?.source === 'institute' || modalOptions?.preventRedirect)
+                              ? 'Confirm & Enquire Now'
+                              : tab === 'register'
+                                ? authSettings.manualRegistrationOtpMode === 'whatsapp'
+                                  ? 'Continue & Send WhatsApp OTP'
+                                  : authSettings.manualRegistrationOtpMode === 'email'
+                                    ? 'Continue & Send Email OTP'
+                                    : authSettings.manualRegistrationOtpMode === 'both'
+                                      ? 'Continue & Send Dual OTP'
+                                      : 'Create Account & Sign In'
+                                : 'Sign In to Portal'}
                           </span>
                           <AnimatedArrowRight size={15} className="text-white group-hover:translate-x-1 transition-transform" />
                         </>
                       )}
                     </button>
+
+                    {isRegistrationOnly && (
+                      <div className="pt-1.5 text-center text-xs text-slate-500">
+                        {tab === 'register' ? (
+                          <span>
+                            Already have an account?{' '}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTab('login');
+                                clearMessages();
+                              }}
+                              className="font-bold text-[#0b63b6] hover:underline cursor-pointer"
+                            >
+                              Sign In
+                            </button>
+                          </span>
+                        ) : authSettings.allowNewRegistrations !== false ? (
+                          <span>
+                            New to Education Masters?{' '}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTab('register');
+                                clearMessages();
+                              }}
+                              className="font-bold text-[#0b63b6] hover:underline cursor-pointer"
+                            >
+                              Create Account
+                            </button>
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
 
                   </form>
                 </>
@@ -1198,20 +1462,20 @@ export default function AuthModal() {
                   {activeOtpChannel === 'email'
                     ? 'Verify Email OTP'
                     : activeOtpChannel === 'both'
-                    ? 'Dual Verification (WhatsApp & Email)'
-                    : (otpUserPhone && otpUserPhone.length >= 10
-                      ? 'Verify WhatsApp OTP'
-                      : 'Mobile Number Verification')}
+                      ? 'Dual Verification (WhatsApp & Email)'
+                      : (otpUserPhone && otpUserPhone.length >= 10
+                        ? 'Verify WhatsApp OTP'
+                        : 'Mobile Number Verification')}
                 </h4>
 
                 <p className="text-xs text-slate-600 max-w-xs mx-auto leading-relaxed">
                   {activeOtpChannel === 'email'
                     ? 'Please enter the 6-digit verification code sent to your email address:'
                     : activeOtpChannel === 'both'
-                    ? 'A 6-digit verification code has been dispatched to your WhatsApp and Email address:'
-                    : (otpUserPhone && otpUserPhone.length >= 10
-                      ? 'Please enter the 6-digit verification code sent to your WhatsApp number:'
-                      : 'Please provide your 10-digit mobile number to receive your one-time activation code:')}
+                      ? 'A 6-digit verification code has been dispatched to your WhatsApp and Email address:'
+                      : (otpUserPhone && otpUserPhone.length >= 10
+                        ? 'Please enter the 6-digit verification code sent to your WhatsApp number:'
+                        : 'Please provide your 10-digit mobile number to receive your one-time activation code:')}
                 </p>
 
                 {/* Badges for targets */}
@@ -1437,6 +1701,7 @@ export default function AuthModal() {
         </div>
 
       </div>
+      )}
 
     </div>
   );

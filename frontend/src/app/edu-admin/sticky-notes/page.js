@@ -511,7 +511,7 @@ export default function AdminStickyNotesPage() {
                           <Pin size={11} className="rotate-45" />
                         </span>
                       )}
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-60">
+                      <span className="text-[10px] font-bold uppercase tracking-wider opacity-60">
                         {note.type.replace('-', ' ')}
                       </span>
                     </div>
@@ -531,7 +531,7 @@ export default function AdminStickyNotesPage() {
                   </div>
 
                   {/* Title */}
-                  <h3 className={`mt-2 text-sm font-extrabold line-clamp-2 ${colorTheme.title}`}>
+                  <h3 className={`mt-2 text-sm font-bold line-clamp-2 ${colorTheme.title}`}>
                     {note.title}
                   </h3>
 

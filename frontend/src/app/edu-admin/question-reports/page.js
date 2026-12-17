@@ -745,7 +745,7 @@ export default function QuestionReportsAdminPage() {
               >
                 <Edit2 size={13} className={modalTab === 'edit_question' ? 'text-emerald-600' : 'text-slate-400'} />
                 <span>2. Edit Question Directly</span>
-                <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-extrabold rounded-md">
+                <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-md">
                   Live DB Fix
                 </span>
               </button>

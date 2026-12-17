@@ -19,6 +19,9 @@ import {
 
 export const getBriefStats = async (req, res, next) => {
   try {
+    const { getPublishedStatusFilter } = await import('../utils/publishFilter.js');
+    const publishedStatus = getPublishedStatusFilter();
+
     const [
       blogCount,
       jobCount,
@@ -33,10 +36,10 @@ export const getBriefStats = async (req, res, next) => {
       advertCount,
       subscriberCount,
     ] = await Promise.all([
-      Blog.countDocuments(),
-      Job.countDocuments(),
-      Question.countDocuments(),
-      Institute.countDocuments(),
+      Blog.countDocuments({ status: publishedStatus }),
+      Job.countDocuments({ status: publishedStatus }),
+      Question.countDocuments({ status: publishedStatus }),
+      Institute.countDocuments({ status: publishedStatus }),
       Category.countDocuments(),
       User.countDocuments(),
       Media.countDocuments(),
@@ -47,8 +50,8 @@ export const getBriefStats = async (req, res, next) => {
       Subscriber.countDocuments(),
     ]);
 
-    // Sample recent items with populated references
-    const recentBlogs = await Blog.find()
+    // Sample recent published items with populated references
+    const recentBlogs = await Blog.find({ status: publishedStatus })
       .select('title slug createdAt author categories featured_media')
       .populate('author', 'name email')
       .populate('categories', 'name slug')
@@ -56,14 +59,14 @@ export const getBriefStats = async (req, res, next) => {
       .sort({ createdAt: -1 })
       .limit(5);
 
-    const recentJobs = await Job.find()
+    const recentJobs = await Job.find({ status: publishedStatus })
       .select('title slug status posts dept state categories')
       .populate('state', 'name slug')
       .populate('categories', 'name slug')
       .sort({ createdAt: -1 })
       .limit(5);
 
-    const recentInstitutes = await Institute.find()
+    const recentInstitutes = await Institute.find({ status: publishedStatus })
       .select('name slug city state district logo cover')
       .populate('state', 'name')
       .populate('district', 'name')
@@ -192,29 +195,29 @@ export const getDashboardStats = async (req, res, next) => {
     };
 
     const recentBlogs = await Blog.find()
-      .select('title slug status created_at author categories views')
+      .select('title slug status createdAt created_at author categories views')
       .populate('author', 'name email')
       .populate('categories', 'name slug')
-      .sort({ created_at: -1, _id: -1 })
+      .sort({ createdAt: -1, created_at: -1, _id: -1 })
       .limit(5)
       .lean();
 
     const recentJobs = await Job.find()
-      .select('title slug status created_at dept state posts last_date')
+      .select('title slug status createdAt created_at dept state posts last_date')
       .populate('state', 'name')
-      .sort({ created_at: -1, _id: -1 })
+      .sort({ createdAt: -1, created_at: -1, _id: -1 })
       .limit(5)
       .lean();
 
     const recentAdmitCards = await AdmitCard.find()
-      .select('title slug status created_at exam_date')
-      .sort({ created_at: -1, _id: -1 })
+      .select('title slug status createdAt created_at exam_date')
+      .sort({ createdAt: -1, created_at: -1, _id: -1 })
       .limit(4)
       .lean();
 
     const recentResults = await Result.find()
-      .select('title slug status created_at result_date')
-      .sort({ created_at: -1, _id: -1 })
+      .select('title slug status createdAt created_at result_date')
+      .sort({ createdAt: -1, created_at: -1, _id: -1 })
       .limit(4)
       .lean();
 

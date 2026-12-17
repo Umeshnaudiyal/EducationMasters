@@ -6,6 +6,7 @@ import {
   Category,
   Country,
   Course,
+  CourseCategory,
   Department,
   District,
   Exam,
@@ -144,6 +145,14 @@ export const MODEL_REGISTRY = {
     category: 'Directory & CRM',
     description: 'Degree programs, diplomas, durations and eligibility criteria.',
     icon: 'GraduationCap',
+  },
+  courseCategories: {
+    key: 'courseCategories',
+    name: 'Course Categories',
+    model: CourseCategory,
+    category: 'Directory & CRM',
+    description: 'Disciplines, branches and groups with course references.',
+    icon: 'FolderTree',
   },
   facilities: {
     key: 'facilities',

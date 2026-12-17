@@ -1,9 +1,16 @@
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiResponse from '../utils/apiResponse.js';
 import ApiError from '../utils/apiError.js';
-import { MockTestSeries, MockTest, MockTestAttempt, Exam, Category } from '../models/index.js';
+import { MockTestSeries, MockTest, MockTestQuestion, MockTestAttempt, Exam, Category } from '../models/index.js';
 import { slugify, validateUniqueSlug } from '../utils/slug.js';
 import { cleanHtmlContent, stripHtmlToPlainText } from '../utils/cleanHtml.js';
+import memoryCache from '../services/cache.service.js';
+import {
+  applyListStatusFilter,
+  canViewDoc,
+  getPublishedStatusFilter,
+  isAnyStaff,
+} from '../utils/publishFilter.js';
 
 // Get list of Mock Test Series with filters & pagination
 export const getMockTestSeriesList = asyncHandler(async (req, res) => {
@@ -15,20 +22,11 @@ export const getMockTestSeriesList = asyncHandler(async (req, res) => {
   const examFilter = req.query.exam || req.query.examination || '';
   const categoryFilter = req.query.category || '';
   const subjectFilter = req.query.subject || '';
-  const statusFilter = (req.query.status || 'published').toLowerCase();
   const isFeatured = req.query.featured;
 
   const query = {};
 
-  if (statusFilter === 'all') {
-    // Return all statuses (for admin)
-  } else if (statusFilter === 'draft') {
-    query.status = { $in: ['draft', 'Draft'] };
-  } else if (statusFilter === 'published' || statusFilter === 'publish') {
-    query.status = { $in: ['publish', 'published', 'Published'] };
-  } else {
-    query.status = { $in: ['publish', 'published', 'Published'] };
-  }
+  applyListStatusFilter(req, query);
 
   if (search) {
     query.$or = [
@@ -82,7 +80,11 @@ export const getMockTestSeriesList = asyncHandler(async (req, res) => {
     MockTestSeries.countDocuments({ status: { $in: ['trash', 'trashed', 'Trashed'] } }),
     MockTestSeries.find(query)
       .populate('subjects', 'name slug')
-      .sort({ order: 1, createdAt: -1 })
+      .sort(
+        (req.query.sort || req.query.sortBy) === 'tests_asc'
+          ? { total_tests: 1, order: 1, createdAt: -1 }
+          : { total_tests: -1, order: 1, createdAt: -1 }
+      )
       .skip(skip)
       .limit(limit)
       .lean(),
@@ -150,6 +152,22 @@ export const getMockTestSeriesList = asyncHandler(async (req, res) => {
     })
   );
 
+  // Sort populatedSeries in memory based on real-time stored mock tests count
+  const isAsc = (req.query.sort || req.query.sortBy) === 'tests_asc';
+  populatedSeries.sort((a, b) => {
+    const tA = Number(a.total_tests || 0);
+    const tB = Number(b.total_tests || 0);
+    if (isAsc) {
+      if (tA !== tB) return tA - tB;
+    } else {
+      if (tB !== tA) return tB - tA;
+    }
+    const uA = Number(a.total_users || 0);
+    const uB = Number(b.total_users || 0);
+    if (uB !== uA) return uB - uA;
+    return (a.order || 0) - (b.order || 0);
+  });
+
   res.status(200).json({
     success: true,
     data: populatedSeries,
@@ -175,22 +193,47 @@ export const getMockTestSeriesBySlugOrId = asyncHandler(async (req, res) => {
     ? await MockTestSeries.findById(identifier).lean()
     : await MockTestSeries.findOne({ slug: identifier }).lean();
 
-  if (!series) {
+  if (!series || !canViewDoc(req, series)) {
     throw new ApiError(404, 'Mock test series not found');
   }
 
-  // Fetch all child tests under this series
-  const childTests = await MockTest.find({ series: series._id })
+  // Fetch child tests under this series (non-published hidden from public visitors)
+  const childTestsQuery = { series: series._id };
+  if (!isAnyStaff(req)) {
+    childTestsQuery.status = getPublishedStatusFilter();
+  }
+  const childTests = await MockTest.find(childTestsQuery)
     .select(
-      'title slug test_type is_paid is_free duration_minutes total_marks pass_marks negative_marking marks_per_question medium sections total_questions total_attempts status order'
+      'title slug test_type is_paid is_free duration_minutes total_marks pass_marks negative_marking marks_per_question medium sections total_questions total_attempts status order questions'
     )
     .sort({ order: 1, createdAt: 1 })
     .lean();
 
+  const childTestIds = childTests.map((t) => t._id);
+
+  // Synchronize question counts from dedicated MockTestQuestion bank
+  if (childTestIds.length > 0) {
+    const dedicatedCounts = await MockTestQuestion.aggregate([
+      { $match: { test: { $in: childTestIds } } },
+      { $group: { _id: '$test', count: { $sum: 1 } } },
+    ]);
+    const dedicatedMap = new Map(dedicatedCounts.map((d) => [String(d._id), d.count]));
+
+    childTests.forEach((t) => {
+      const dCount = dedicatedMap.get(String(t._id));
+      if (dCount !== undefined && dCount > 0) {
+        t.total_questions = dCount;
+        // Background sync DB if outdated
+        MockTest.updateOne({ _id: t._id, total_questions: { $ne: dCount } }, { $set: { total_questions: dCount } }).exec().catch(() => {});
+      } else if (!t.total_questions) {
+        t.total_questions = (t.questions && Array.isArray(t.questions)) ? t.questions.length : 0;
+      }
+    });
+  }
+
   const totalTests = childTests.length;
   const freeTests = childTests.filter((t) => !t.is_paid || t.is_free).length;
   const totalQuestions = childTests.reduce((acc, t) => acc + (t.total_questions || 0), 0);
-  const childTestIds = childTests.map((t) => t._id);
 
   // 1. Calculate dynamic unique user count across the entire examination / test series
   let examSeriesIds = [series._id];
@@ -357,8 +400,13 @@ export const createMockTestSeries = asyncHandler(async (req, res) => {
 
   let examName = '';
   if (examination && /^[0-9a-fA-F]{24}$/.test(examination)) {
-    const ex = await Exam.findById(examination).select('name').lean();
-    if (ex) examName = ex.name;
+    const ex = await Exam.findById(examination).select('name status');
+    if (ex) {
+      examName = ex.name;
+      if (!ex.status || ex.status === 'draft') {
+        await Exam.findByIdAndUpdate(examination, { status: 'Published' });
+      }
+    }
   }
 
   let categoryName = '';
@@ -416,6 +464,8 @@ export const createMockTestSeries = asyncHandler(async (req, res) => {
       meta_description: stripHtmlToPlainText(cleanMetaDesc),
     },
   });
+
+  memoryCache.invalidatePatterns('exam*', 'mock-test*', 'search*');
 
   res.status(201).json(new ApiResponse(201, newSeries, 'Mock test series created successfully'));
 });
@@ -502,8 +552,13 @@ export const updateMockTestSeries = asyncHandler(async (req, res) => {
   if (examination !== undefined) {
     series.examination = examination || null;
     if (examination && /^[0-9a-fA-F]{24}$/.test(examination)) {
-      const ex = await Exam.findById(examination).select('name').lean();
-      if (ex) series.examination_name = ex.name;
+      const ex = await Exam.findById(examination).select('name status');
+      if (ex) {
+        series.examination_name = ex.name;
+        if (!ex.status || ex.status === 'draft') {
+          await Exam.findByIdAndUpdate(examination, { status: 'Published' });
+        }
+      }
     } else {
       series.examination_name = '';
     }
@@ -530,6 +585,8 @@ export const updateMockTestSeries = asyncHandler(async (req, res) => {
 
   await series.save();
 
+  memoryCache.invalidatePatterns('exam*', 'mock-test*', 'search*');
+
   res.status(200).json(new ApiResponse(200, series, 'Mock test series updated successfully'));
 });
 
@@ -545,6 +602,8 @@ export const deleteMockTestSeries = asyncHandler(async (req, res) => {
   // Delete child tests
   await MockTest.deleteMany({ series: series._id });
   await MockTestSeries.findByIdAndDelete(id);
+
+  memoryCache.invalidatePatterns('exam*', 'mock-test*', 'search*');
 
   res.status(200).json(new ApiResponse(200, null, 'Mock test series and its tests deleted successfully'));
 });

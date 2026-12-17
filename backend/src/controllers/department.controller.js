@@ -5,6 +5,7 @@ import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/apiError.js';
 import ApiResponse from '../utils/apiResponse.js';
 import { validateUniqueSlug, slugify } from '../utils/slug.js';
+import { getPublishedStatusFilter } from '../utils/publishFilter.js';
 
 // Get Paginated & Searchable Departments
 export const getDepartments = asyncHandler(async (req, res) => {
@@ -122,6 +123,7 @@ export const getDepartmentById = asyncHandler(async (req, res) => {
       const sigWords = words.filter((w) => w.length > 2);
 
       const jobMatch = await Job.findOne({
+        status: getPublishedStatusFilter(),
         $or: [
           { dept: { $regex: flexiblePattern, $options: 'i' } },
           ...(sigWords.length >= 2

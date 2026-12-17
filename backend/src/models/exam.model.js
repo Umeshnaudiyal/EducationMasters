@@ -3,6 +3,12 @@ import mongoose from 'mongoose';
 const examSchema = new mongoose.Schema(
   {
     sql_id: { type: Number, index: true },
+    exam_code: {
+      type: Number,
+      unique: true,
+      sparse: true,
+      index: true,
+    },
     name: {
       type: String,
       required: [true, 'Examination name is required'],
@@ -96,11 +102,32 @@ const examSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    mcq_title: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    mcq_title_hi: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    description_hi: {
+      type: String,
+      default: '',
+    },
     user_id: {
       type: Number,
     },
     seo: {
       allow_indexing: { type: Boolean, default: true },
+      custom_h1: { type: String, default: '' },
+      meta_title: { type: String, default: '' },
+      meta_keywords: { type: String, default: '' },
+      meta_description: { type: String, default: '' },
+    },
+    seo_hi: {
+      custom_h1: { type: String, default: '' },
       meta_title: { type: String, default: '' },
       meta_keywords: { type: String, default: '' },
       meta_description: { type: String, default: '' },

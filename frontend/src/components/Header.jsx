@@ -4,7 +4,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useSession, signOut } from 'next-auth/react';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
-import { X, ChevronRight, Loader2, Sparkles, Trophy, FolderTree } from 'lucide-react';
+import { X, ChevronRight, Loader2, Sparkles, Trophy, FolderTree, Building2, Calculator } from 'lucide-react';
 import {
   AnimatedMenu,
   AnimatedSearch,
@@ -25,6 +25,9 @@ import {
 } from './AnimatedIcons';
 import { useAuthModal } from '@/context/AuthModalContext';
 import { API_BASE } from '@/utils/api';
+import InstituteCategorySelectModal, {
+  prefetchInstituteCategories,
+} from './InstituteCategorySelectModal';
 
 const ROTATING_PLACEHOLDERS = [
   'Search "Union Bank 2026 Result"...',
@@ -68,6 +71,7 @@ export default function Header({ onOpenMockModal }) {
   const [recentSearches, setRecentSearches] = useState([]);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  const [isListCategoryModalOpen, setIsListCategoryModalOpen] = useState(false);
 
   const searchContainerRef = useRef(null);
   const inputRef = useRef(null);
@@ -79,6 +83,7 @@ export default function Header({ onOpenMockModal }) {
     setIsSidebarOpen(false);
     setIsMobileSearchOpen(false);
     setIsSearchFocused(false);
+    setIsListCategoryModalOpen(false);
   }, [pathname]);
 
   // Lock background body scroll when drawer or mobile search is open
@@ -249,7 +254,7 @@ export default function Header({ onOpenMockModal }) {
     const parts = String(text).split(new RegExp(`(${cleanMatch})`, 'gi'));
     return parts.map((part, i) =>
       part.toLowerCase() === matchStr.toLowerCase() ? (
-        <span key={i} className="font-extrabold text-blue-600 bg-blue-50 px-0.5 rounded">
+        <span key={i} className="font-bold text-blue-600 bg-blue-50 px-0.5 rounded">
           {part}
         </span>
       ) : (
@@ -263,8 +268,8 @@ export default function Header({ onOpenMockModal }) {
       {/* ========================================================================= */}
       {/* 1. TOP RESPONSIVE HEADER BAR */}
       {/* ========================================================================= */}
-      <header className="bg-[#1b2b3a]/95 backdrop-blur-md text-white sticky top-0 z-40 shadow-sm border-b border-slate-700/60 transition-all">
-        <div className="max-w-7xl mx-auto px-2.5 sm:px-4 md:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-4">
+      <header className="google-anno-skip bg-[#1b2b3a]/95 backdrop-blur-md text-white sticky top-0 z-40 shadow-sm border-b border-slate-700/60 transition-all">
+        <div className="max-w-[1340px] mx-auto px-2.5 sm:px-4 md:px-5 lg:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
 
           {/* LEFT: Hamburger Menu Button + Enhanced Brand Logo */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-0">
@@ -283,7 +288,7 @@ export default function Header({ onOpenMockModal }) {
               className="flex items-center gap-1.5 sm:gap-2 group min-w-0"
             >
               {/* Enhanced Typography */}
-              <span className="font-extrabold text-[17px] min-[360px]:text-[18px] min-[400px]:text-[19px] sm:text-xl md:text-2xl text-white tracking-tight leading-none group-hover:text-cyan-200 transition-colors truncate">
+              <span className="font-bold text-[17px] min-[360px]:text-[18px] min-[400px]:text-[19px] sm:text-xl md:text-2xl text-white tracking-tight leading-none group-hover:text-cyan-200 transition-colors truncate">
                 Education<span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 via-sky-300 to-blue-400 font-black">Masters</span>
               </span>
             </Link>
@@ -292,14 +297,14 @@ export default function Header({ onOpenMockModal }) {
           {/* ========================================================================= */}
           {/* CENTER: DESKTOP SEARCH BAR (Exact Desktop Design) */}
           {/* ========================================================================= */}
-          <div className="hidden md:flex flex-1 max-w-2xl mx-3" ref={searchContainerRef}>
+          <div className="hidden md:flex flex-1 max-w-3xl min-w-0 mx-1.5 lg:mx-2.5" ref={searchContainerRef}>
             <form onSubmit={handleSearchSubmit} className="relative w-full">
 
               {/* Outer Animated Glow Frame */}
               <div className="group relative flex items-center w-full bg-white rounded-full border border-slate-200/90 hover:border-cyan-400 focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-cyan-400/20 shadow-sm hover:shadow-[0_0_22px_rgba(6,182,212,0.28)] hover:scale-[1.01] transition-all duration-300 ease-out overflow-hidden">
 
                 {/* Left Magnifying Glass */}
-                <div className="pl-3.5 pr-1.5 flex items-center justify-center text-slate-400 group-hover:text-cyan-500 group-focus-within:text-blue-600 transition-colors duration-200">
+                <div className="pl-3 pr-1 flex items-center justify-center text-slate-400 group-hover:text-cyan-500 group-focus-within:text-blue-600 transition-colors duration-200">
                   <AnimatedSearch size={16} />
                 </div>
 
@@ -312,11 +317,11 @@ export default function Header({ onOpenMockModal }) {
                   onFocus={() => setIsSearchFocused(true)}
                   onKeyDown={handleKeyDown}
                   placeholder={ROTATING_PLACEHOLDERS[placeholderIndex]}
-                  className="w-full py-2.5 px-2 text-xs sm:text-sm text-slate-900 bg-transparent placeholder-slate-400 focus:outline-none font-normal transition-opacity duration-300"
+                  className="w-full py-2.5 px-1.5 text-xs sm:text-sm text-slate-900 bg-transparent placeholder-slate-400 focus:outline-none font-normal transition-opacity duration-300"
                 />
 
                 {/* Right Area: Clear Button, Spinner, Search Action Button */}
-                <div className="flex items-center space-x-1.5 pr-1.5">
+                <div className="flex items-center space-x-1 pr-1.5">
                   {isLoadingSuggestions && (
                     <Loader2 className="w-4 h-4 text-cyan-500 animate-spin mr-1" />
                   )}
@@ -337,7 +342,7 @@ export default function Header({ onOpenMockModal }) {
 
                   <button
                     type="submit"
-                    className="group bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-700 hover:from-blue-500 hover:via-blue-600 hover:to-indigo-600 active:scale-95 text-white font-bold text-xs px-4 py-1.5 rounded-full shadow-xs transition-all duration-200 shrink-0 flex items-center gap-1.5 cursor-pointer"
+                    className="group bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-700 hover:from-blue-500 hover:via-blue-600 hover:to-indigo-600 active:scale-95 text-white font-bold text-xs px-3.5 py-1.5 rounded-full shadow-xs transition-all duration-200 shrink-0 flex items-center gap-1.5 cursor-pointer"
                   >
                     <AnimatedSearch size={13} className="text-white/90 pointer-events-none" />
                     <span>Search</span>
@@ -388,7 +393,7 @@ export default function Header({ onOpenMockModal }) {
                               <div className="flex items-center space-x-2.5 min-w-0 flex-1">
                                 {activeFilter === 'all' && (
                                   <span
-                                    className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded text-white shrink-0 shadow-2xs whitespace-nowrap inline-flex items-center justify-center leading-none"
+                                    className="text-[10px] font-bold uppercase px-2 py-0.5 rounded text-white shrink-0 shadow-2xs whitespace-nowrap inline-flex items-center justify-center leading-none"
                                     style={{ backgroundColor: item.badgeColor || '#2563eb', minWidth: 'max-content' }}
                                   >
                                     {item.badge || item.typeLabel}
@@ -524,7 +529,23 @@ export default function Header({ onOpenMockModal }) {
               <AnimatedSearch size={16} className="text-slate-300 group-hover:text-white pointer-events-none" />
             </button>
 
-            {/* 2. Typing Test CTA (Responsive on tablet & desktop, clean on mobile) */}
+            {/* 2. List Your Institute CTA (Desktop Only — Mobile uses Sidebar Drawer) */}
+            <Link
+              href="/institute-categories"
+              onMouseEnter={() => prefetchInstituteCategories()}
+              onFocus={() => prefetchInstituteCategories()}
+              className="group relative overflow-hidden hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-white font-semibold text-xs border border-sky-400/50 hover:border-sky-300/80 shadow-[0_2px_10px_rgba(14,165,233,0.18)] active:scale-95 transition-all duration-200 shrink-0 cursor-pointer"
+              title="List Your Institute on Education Masters"
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 bg-gradient-to-r from-transparent via-white/15 to-transparent -skew-x-12"
+              />
+              <Building2 size={14} className="text-sky-300 group-hover:text-sky-200 group-hover:scale-105 transition-transform shrink-0 pointer-events-none" />
+              <span className="whitespace-nowrap tracking-tight">List Your Institute</span>
+            </Link>
+
+            {/* 3. Typing Test CTA (Responsive on tablet & desktop, clean on mobile) */}
             <Link
               href="/typing-test"
               className="group hidden min-[540px]:flex sm:flex w-9 h-9 sm:w-auto sm:h-auto p-1.5 sm:px-3 sm:py-1.5 rounded-xl bg-gradient-to-tr from-[#00b4c6] to-[#00d8ec] hover:from-[#00a3b3] hover:to-[#00c4d6] text-white font-bold text-xs shadow-[0_2px_10px_rgba(0,196,214,0.35)] active:scale-95 transition-all touch-manipulation items-center justify-center gap-1.5 shrink-0 cursor-pointer"
@@ -534,40 +555,84 @@ export default function Header({ onOpenMockModal }) {
               <span className="whitespace-nowrap hidden sm:inline">Typing Test</span>
             </Link>
 
-            {/* 3. Mock Test CTA */}
+            {/* 3. Mock Test CTA (Desktop / Tablet only — available via menu drawer on mobile) */}
             {onOpenMockModal ? (
               <button
                 type="button"
                 onClick={onOpenMockModal}
-                className="group flex w-9 h-9 sm:w-auto sm:h-auto p-1.5 sm:px-3 sm:py-1.5 rounded-xl bg-gradient-to-tr from-[#f59e0b] to-[#fbbf24] hover:from-[#d97706] hover:to-[#f59e0b] text-slate-950 font-bold text-xs shadow-[0_2px_10px_rgba(251,191,36,0.35)] active:scale-95 transition-all touch-manipulation items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                className="group hidden sm:flex w-auto h-auto px-3 py-1.5 rounded-xl bg-gradient-to-tr from-[#f59e0b] to-[#fbbf24] hover:from-[#d97706] hover:to-[#f59e0b] text-slate-950 font-bold text-xs shadow-[0_2px_10px_rgba(251,191,36,0.35)] active:scale-95 transition-all touch-manipulation items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                 title="Mock Test"
               >
                 <AnimatedFileText size={15} className="text-slate-950 shrink-0 pointer-events-none" />
-                <span className="whitespace-nowrap hidden sm:inline">Mock Test</span>
+                <span className="whitespace-nowrap">Mock Test</span>
               </button>
             ) : (
               <Link
                 href="/mock-tests"
-                className="group flex w-9 h-9 sm:w-auto sm:h-auto p-1.5 sm:px-3 sm:py-1.5 rounded-xl bg-gradient-to-tr from-[#f59e0b] to-[#fbbf24] hover:from-[#d97706] hover:to-[#f59e0b] text-slate-950 font-bold text-xs shadow-[0_2px_10px_rgba(251,191,36,0.35)] active:scale-95 transition-all touch-manipulation items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                className="group hidden sm:flex w-auto h-auto px-3 py-1.5 rounded-xl bg-gradient-to-tr from-[#f59e0b] to-[#fbbf24] hover:from-[#d97706] hover:to-[#f59e0b] text-slate-950 font-bold text-xs shadow-[0_2px_10px_rgba(251,191,36,0.35)] active:scale-95 transition-all touch-manipulation items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                 title="Mock Test"
               >
                 <AnimatedFileText size={15} className="text-slate-950 shrink-0 pointer-events-none" />
-                <span className="whitespace-nowrap hidden sm:inline">Mock Test</span>
+                <span className="whitespace-nowrap">Mock Test</span>
               </Link>
             )}
 
             {/* 4. Login / User Panel Link */}
             {session?.user ? (
-              <Link
-                href="/edu-admin"
-                className="group w-9 h-9 sm:w-auto sm:h-auto px-2 sm:px-3.5 py-1.5 rounded-xl bg-gradient-to-tr from-emerald-500/20 to-teal-500/20 text-emerald-300 border border-emerald-500/40 hover:border-emerald-400 hover:bg-emerald-500/30 shadow-[0_2px_10px_rgba(16,185,129,0.25)] active:scale-95 transition-all touch-manipulation flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
-                title={`Go to User Panel (${session.user.name || 'User'})`}
-              >
-                <AnimatedUser size={15} className="text-emerald-400 shrink-0 pointer-events-none" />
-                <span className="hidden sm:inline max-w-[100px] truncate font-semibold text-xs">
-                  {session.user.name || 'Panel'}
-                </span>
-              </Link>
+              <div className="relative group/user shrink-0">
+                <Link
+                  href="/edu-admin"
+                  className="group w-9 h-9 sm:w-auto sm:h-auto px-2 sm:px-3.5 py-1.5 rounded-xl bg-gradient-to-tr from-emerald-500/20 to-teal-500/20 text-emerald-300 border border-emerald-500/40 hover:border-emerald-400 hover:bg-emerald-500/30 shadow-[0_2px_10px_rgba(16,185,129,0.25)] active:scale-95 transition-all touch-manipulation flex items-center justify-center gap-1.5 cursor-pointer"
+                  title={`Go to User Panel (${session.user.name || 'User'})`}
+                >
+                  <AnimatedUser size={15} className="text-emerald-400 shrink-0 pointer-events-none" />
+                  <span className="hidden sm:inline max-w-[100px] truncate font-semibold text-xs">
+                    {session.user.name || 'Panel'}
+                  </span>
+                </Link>
+
+                {/* Desktop User Dropdown Menu */}
+                <div className="absolute right-0 top-full pt-1.5 hidden group-hover/user:block z-50 animate-in fade-in slide-in-from-top-1 duration-150">
+                  <div className="w-44 bg-[#111e2b] border border-slate-700/80 rounded-xl shadow-xl p-1.5 space-y-1 text-xs">
+                    <div className="px-2.5 py-1.5 border-b border-slate-700/50">
+                      <p className="font-bold text-white truncate">{session.user.name}</p>
+                      <p className="text-[10px] text-slate-400 truncate">{session.user.email}</p>
+                    </div>
+                    <Link
+                      href="/edu-admin"
+                      className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+                    >
+                      <AnimatedUser size={14} className="text-emerald-400" />
+                      <span>Admin Panel</span>
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (typeof window !== 'undefined') {
+                          document.cookie = 'isLoggingOut=1; path=/; max-age=15; SameSite=Lax';
+                          document.cookie = 'next-auth.callback-url=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+                          document.cookie = '__Secure-next-auth.callback-url=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+                          sessionStorage.setItem('isLoggingOut', '1');
+                          localStorage.removeItem('token');
+                          localStorage.removeItem('accessToken');
+                        }
+                        try {
+                          await signOut({ redirect: false });
+                        } catch (err) {
+                          console.error('Sign out error:', err);
+                        }
+                        if (typeof window !== 'undefined') {
+                          window.location.replace('/');
+                        }
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 transition cursor-pointer text-left"
+                    >
+                      <AnimatedLogOut size={14} className="text-rose-400" />
+                      <span>Log Out</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
             ) : (
               <button
                 type="button"
@@ -809,7 +874,7 @@ export default function Header({ onOpenMockModal }) {
               <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-cyan-400 flex items-center justify-center font-black text-white text-xs shadow-md">
                 EM
               </div>
-              <span className="font-extrabold text-lg text-white tracking-tight">
+              <span className="font-bold text-lg text-white tracking-tight">
                 Education<span className="text-cyan-400">Masters</span>
               </span>
             </div>
@@ -887,6 +952,18 @@ export default function Header({ onOpenMockModal }) {
               >
                 <AnimatedBookOpen size={18} className="text-cyan-400 shrink-0 pointer-events-none" />
                 <span>Home Page</span>
+              </Link>
+
+              <Link
+                href="/exam"
+                onClick={() => setIsSidebarOpen(false)}
+                className="group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-200 hover:bg-sky-600/20 hover:text-sky-300 transition touch-manipulation"
+              >
+                <div className="flex items-center gap-3">
+                  <AnimatedBookOpen size={18} className="text-sky-400 shrink-0 pointer-events-none" />
+                  <span>Exam Pages</span>
+                </div>
+                <span className="text-[10px] font-bold bg-sky-500/20 text-sky-300 px-1.5 py-0.5 rounded">Hub</span>
               </Link>
 
               <Link
@@ -969,6 +1046,44 @@ export default function Header({ onOpenMockModal }) {
               </Link>
 
               <Link
+                href="/tools"
+                onClick={() => setIsSidebarOpen(false)}
+                className="group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-200 hover:bg-emerald-600/20 hover:text-emerald-300 transition touch-manipulation"
+              >
+                <div className="flex items-center gap-3">
+                  <Calculator size={18} className="text-emerald-400 shrink-0 pointer-events-none" />
+                  <span>Calculators & Tools</span>
+                </div>
+                <span className="text-[10px] font-bold bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded">New</span>
+              </Link>
+
+              <Link
+                href="/institutes"
+                onClick={() => setIsSidebarOpen(false)}
+                className="group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-200 hover:bg-emerald-600/20 hover:text-emerald-300 transition touch-manipulation"
+              >
+                <div className="flex items-center gap-3">
+                  <Building2 size={18} className="text-emerald-400 shrink-0 pointer-events-none" />
+                  <span>Institutes & Coaching</span>
+                </div>
+                <span className="text-[10px] font-bold bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded">Directory</span>
+              </Link>
+
+              <Link
+                href="/institute-categories"
+                onClick={() => setIsSidebarOpen(false)}
+                onMouseEnter={() => prefetchInstituteCategories()}
+                onFocus={() => prefetchInstituteCategories()}
+                className="group w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold text-amber-200 bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/20 hover:text-amber-300 transition cursor-pointer text-left touch-manipulation"
+              >
+                <div className="flex items-center gap-3">
+                  <Sparkles size={18} className="text-amber-400 shrink-0 pointer-events-none" />
+                  <span>List Your Institute</span>
+                </div>
+                <span className="text-[10px] font-bold bg-amber-500 text-slate-950 px-1.5 py-0.5 rounded">Free</span>
+              </Link>
+
+              <Link
                 href="/subjects"
                 onClick={() => setIsSidebarOpen(false)}
                 className="group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-200 hover:bg-blue-600/20 hover:text-blue-300 transition touch-manipulation"
@@ -1024,9 +1139,24 @@ export default function Header({ onOpenMockModal }) {
           {session?.user ? (
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 setIsSidebarOpen(false);
-                signOut();
+                if (typeof window !== 'undefined') {
+                  document.cookie = 'isLoggingOut=1; path=/; max-age=15; SameSite=Lax';
+                  document.cookie = 'next-auth.callback-url=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+                  document.cookie = '__Secure-next-auth.callback-url=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+                  sessionStorage.setItem('isLoggingOut', '1');
+                  localStorage.removeItem('token');
+                  localStorage.removeItem('accessToken');
+                }
+                try {
+                  await signOut({ redirect: false });
+                } catch (err) {
+                  console.error('Sign out error:', err);
+                }
+                if (typeof window !== 'undefined') {
+                  window.location.replace('/');
+                }
               }}
               className="group w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center justify-center gap-2 transition shadow-md cursor-pointer touch-manipulation"
             >
@@ -1053,6 +1183,11 @@ export default function Header({ onOpenMockModal }) {
         </div>
 
       </aside>
+
+      <InstituteCategorySelectModal
+        isOpen={isListCategoryModalOpen}
+        onClose={() => setIsListCategoryModalOpen(false)}
+      />
     </>
   );
 }

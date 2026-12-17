@@ -1,5 +1,7 @@
 import { generateSitemapIndex } from '@/utils/sitemapGenerator';
 
-export async function GET() {
-  return generateSitemapIndex();
+export const dynamic = 'force-dynamic';
+
+export async function GET(request) {
+  return generateSitemapIndex(request);
 }

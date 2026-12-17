@@ -1,78 +1,83 @@
 /**
  * Unified Backend and API URL Resolver for Education Masters
- * 
+ *
+ * All backend URLs throughout the application are strictly driven by
+ * the single master constant defined in '@/config/api.config.js'.
+ * It does NOT rely on .env variables.
+ *
  * Rules:
  * 1. In Browser (Client-side):
- *    - Relative URLs ('/apis/v1', '/uploads') are used so Next.js rewrites
- *      proxy them to the actual backend without CORS or localhost issues.
- * 
+ *    - Relative URLs ('' for BACKEND_URL, '/apis/v1' for API_BASE) are used
+ *      so that all browser fetches are same-origin over HTTPS (e.g. https://educationmasters.in/apis/v1/...)
+ *      preventing mixed-content blocking (HTTP on HTTPS) and CORS issues.
+ *      Next.js rewrites and Apache reverse proxy route these requests directly to the backend.
+ *
  * 2. On Server (SSR, Route Handlers, NextAuth, SEO Metadata):
- *    - Full absolute URLs are provided because Node.js fetch requires an origin.
- *    - Defaults to live production backend if in production or not configured.
+ *    - Full absolute URLs from '@/config/api.config.js' (http://88.222.212.75:30025)
+ *      are used because Node.js fetch requires an absolute origin.
  */
+import { BACKEND_URL as MASTER_BACKEND_URL, API_BASE as MASTER_API_BASE } from '../config/api.config.js';
 
-export const PROD_BACKEND_URL = 'https://education-masters-cv8z.vercel.app';
-export const LOCAL_BACKEND_URL = 'http://localhost:5001';
+export const PROD_BACKEND_URL = MASTER_BACKEND_URL;
+export const LOCAL_BACKEND_URL = MASTER_BACKEND_URL;
+
+// On HTTPS pages (e.g. production https://educationmasters.in), calling an HTTP backend directly
+// causes browser Mixed-Content blocking. In that case, use relative URL ('') so Next.js / Apache
+// proxies the request over HTTPS.
+// On localhost or HTTP, call the backend directly (e.g. http://localhost:5001) as configured in api.config.js.
+export const shouldUseRelativeInBrowser = () => {
+  if (typeof window === 'undefined') return false;
+  return window.location.protocol === 'https:' && MASTER_BACKEND_URL.startsWith('http://');
+};
 
 /**
- * Get the backend server URL base.
- * - In browser: returns '' (empty string) so `${BACKEND_URL}/apis/...` becomes `/apis/...`
- * - On server: returns full backend origin (e.g. 'https://education-masters-cv8z.vercel.app')
+ * Returns the backend URL.
+ * - In HTTPS browser with HTTP backend: returns '' (empty string) so `${BACKEND_URL}/apis/v1/...` becomes `/apis/v1/...`
+ * - In local development (HTTP): returns MASTER_BACKEND_URL (e.g. 'http://localhost:5001')
+ * - On server: returns MASTER_BACKEND_URL
  */
 export function getBackendUrl() {
-  if (typeof window !== 'undefined') {
+  if (shouldUseRelativeInBrowser()) {
     return '';
   }
-
-  const configured =
-    process.env.INTERNAL_BACKEND_URL ||
-    process.env.BACKEND_URL ||
-    process.env.NEXT_PUBLIC_BACKEND_URL;
-
-  if (configured && configured.trim()) {
-    return configured.trim().replace(/\/apis?\/?$/, '');
-  }
-
-  return process.env.NODE_ENV === 'production' ? PROD_BACKEND_URL : LOCAL_BACKEND_URL;
+  return MASTER_BACKEND_URL;
 }
 
 /**
- * Get an absolute backend URL guaranteed (even on client if an external origin is needed).
+ * Returns the absolute backend URL guaranteed.
  */
 export function getAbsoluteBackendUrl() {
-  if (typeof window !== 'undefined') {
-    if (
-      process.env.NEXT_PUBLIC_BACKEND_URL &&
-      !process.env.NEXT_PUBLIC_BACKEND_URL.includes('localhost')
-    ) {
-      return process.env.NEXT_PUBLIC_BACKEND_URL.replace(/\/apis?\/?$/, '');
-    }
-    return window.location.origin;
-  }
-  return getBackendUrl();
+  return MASTER_BACKEND_URL;
 }
 
 /**
- * Get the API base URL.
- * - In browser: '/apis/v1'
- * - On server: 'https://education-masters-cv8z.vercel.app/apis/v1' (or local in dev)
+ * Returns the API base endpoint.
+ * - In HTTPS browser with HTTP backend: '/apis/v1'
+ * - In local development (HTTP): `${MASTER_BACKEND_URL}/apis/v1`
+ * - On server: `${MASTER_BACKEND_URL}/apis/v1`
  */
 export function getApiBaseUrl() {
-  if (typeof window !== 'undefined') {
+  if (shouldUseRelativeInBrowser()) {
     return '/apis/v1';
   }
-  return `${getBackendUrl()}/apis/v1`;
+  return MASTER_API_BASE;
 }
 
-export const API_BASE = getApiBaseUrl();
-export const BACKEND_URL = getBackendUrl();
+export const BACKEND_URL = typeof window !== 'undefined' && shouldUseRelativeInBrowser()
+  ? ''
+  : MASTER_BACKEND_URL;
+
+export const API_BASE = typeof window !== 'undefined' && shouldUseRelativeInBrowser()
+  ? '/apis/v1'
+  : MASTER_API_BASE;
 
 export default {
+  BACKEND_URL,
+  API_BASE,
   getBackendUrl,
   getAbsoluteBackendUrl,
   getApiBaseUrl,
-  API_BASE,
-  BACKEND_URL,
   PROD_BACKEND_URL,
   LOCAL_BACKEND_URL,
 };
+

@@ -2,7 +2,7 @@ import React from 'react';
 import EditorialPolicyPage from '@/components/EditorialPolicyPage';
 
 export const metadata = {
-  title: 'Editorial Policy — Standards, Integrity & Fact-Checking | Education Masters',
+  title: 'Editorial Policy — Standards, Integrity & Fact-Checking',
   description:
     'Read the official Editorial Policy of EducationMasters.in (Last Updated: 15th Oct. 2025). Learn about our editorial mission, content sources, fact-checking process, editorial independence, and corrections policy.',
   keywords:

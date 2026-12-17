@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import morgan from 'morgan';
@@ -23,32 +24,66 @@ app.use(async (req, res, next) => {
 });
 
 // Middlewares
-// app.use(
-//   cors({
-//     origin: (origin, callback) => {
-//       // In development or production, allow incoming origin (returns origin header so credentials work on any network device)
-//       callback(null, true);
-//     },
-//     credentials: true,
-//   })
-// );
-app.use(cors({ origin: '*', credentials: true }));
+app.use(
+  cors({
+    origin: true,
+    credentials: true,
+  })
+);
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 // Static file serving for uploads (/uploads/YYYY/MM/filename.jpg)
 // 1. Primary storage on server disk (Webzu persistent storage or local dev)
 const baseUploadsDir = getUploadsBaseDir();
-app.use('/uploads', express.static(baseUploadsDir));
+app.use(
+  '/uploads',
+  express.static(baseUploadsDir, {
+    etag: false,
+    lastModified: false,
+    maxAge: 0,
+    setHeaders: (res) => {
+      res.set('Access-Control-Allow-Origin', '*');
+      res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.set('Pragma', 'no-cache');
+      res.set('Expires', '0');
+    },
+  })
+);
 
 // 2. Fallback static serving from /tmp/uploads if fallback was used
 if (process.platform !== 'win32') {
-  app.use('/uploads', express.static('/tmp/uploads'));
+  app.use(
+    '/uploads',
+    express.static('/tmp/uploads', {
+      etag: false,
+      lastModified: false,
+      maxAge: 0,
+      setHeaders: (res) => {
+        res.set('Access-Control-Allow-Origin', '*');
+        res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.set('Pragma', 'no-cache');
+        res.set('Expires', '0');
+      },
+    })
+  );
 }
 
-// 3. Fallback to legacy educationmasters.in repository (for the 12,243 historical migrated images)
+// 3. Fallback for legacy educationmasters.in repository
+// IMPORTANT: Use 302 Temporary Redirect with strict NO-CACHE headers so browsers NEVER permanently cache missing uploads!
 app.use('/uploads', (req, res) => {
-  res.redirect(301, `https://educationmasters.in/uploads${req.url}`);
+  res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.set('Pragma', 'no-cache');
+  res.set('Expires', '0');
+  res.redirect(302, `https://educationmasters.in/uploads${req.url}`);
+});
+
+// Disable aggressive caching on all API endpoints so updates (e.g. image additions/edits) reflect immediately
+app.use(['/apis', '/api'], (req, res, next) => {
+  res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.set('Pragma', 'no-cache');
+  res.set('Expires', '0');
+  next();
 });
 
 // Unconditional Logging

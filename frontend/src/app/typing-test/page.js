@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
@@ -9,6 +10,7 @@ import { useAuthModal } from '@/context/AuthModalContext';
 import { useToast } from '@/context/ToastContext';
 import {
   RotateCcw,
+  ArrowLeft,
   Clock,
   Sparkles,
   Award,
@@ -28,7 +30,28 @@ import {
   Lock,
   UserPlus,
   LogIn,
+  Target,
+  TrendingUp,
+  BarChart2,
+  Camera,
+  Download,
+  Copy,
+  Check,
+  X,
+  ExternalLink,
 } from 'lucide-react';
+
+const WhatsAppIcon = ({ size = 16, className = '' }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    className={`shrink-0 ${className}`}
+  >
+    <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0012.04 2m.01 1.67c2.2 0 4.26.86 5.82 2.42a8.225 8.225 0 012.41 5.83c0 4.54-3.7 8.24-8.24 8.24-1.48 0-2.93-.4-4.2-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.196 8.196 0 01-1.26-4.38c0-4.54 3.7-8.24 8.24-8.24m4.52 11.66c-.19.53-1.06 1.04-1.46 1.1-.38.07-.86.1-2.49-.58-1.97-.82-3.23-2.83-3.33-2.96-.1-.14-.8-1.07-.8-2.04s.51-1.45.69-1.65c.19-.19.41-.24.55-.24.14 0 .28 0 .4.01.13.01.3.05.47.45.17.41.6 1.45.65 1.55.05.1.09.22.02.35-.07.14-.11.22-.21.35-.11.12-.23.28-.33.37-.11.11-.23.23-.1.45.13.22.58.96 1.25 1.56.86.77 1.59 1.01 1.81 1.12.22.11.35.1.48-.05.14-.14.58-.68.74-.91.16-.23.32-.19.53-.11.22.08 1.39.66 1.63.78.24.12.4.18.46.28.06.1.06.6-.13 1.13z" />
+  </svg>
+);
 
 // 6 DIVERSE WORD BANKS / CATEGORIES
 const WORD_BANKS = {
@@ -87,11 +110,387 @@ const WORD_BANKS = {
 const PUNCTUATIONS = [".", ",", "!", "?", ";", ":", "-"];
 const NUMBERS = ["12", "45", "99", "2026", "35", "100", "7", "88", "150", "2024"];
 
+const CATEGORY_LABELS = {
+  general: 'General English',
+  ssc: 'SSC CGL / Railway',
+  tech: 'Tech & Code',
+  polity: 'Polity & Admin',
+  current_affairs: 'Current Affairs',
+  quotes: 'Famous Quotes',
+};
+
+const getSpeedRating = (wpm) => {
+  if (wpm >= 90) return { label: 'Master Typist', color: 'text-purple-700 bg-purple-50 border-purple-200' };
+  if (wpm >= 70) return { label: 'Advanced Typist', color: 'text-indigo-700 bg-indigo-50 border-indigo-200' };
+  if (wpm >= 50) return { label: 'Fast Professional', color: 'text-blue-700 bg-blue-50 border-blue-200' };
+  if (wpm >= 35) return { label: 'SSC Qualified', color: 'text-emerald-700 bg-emerald-50 border-emerald-200' };
+  if (wpm >= 25) return { label: 'Intermediate', color: 'text-amber-700 bg-amber-50 border-amber-200' };
+  return { label: 'Beginner', color: 'text-rose-700 bg-rose-50 border-rose-200' };
+};
+
+// Helper to generate a batch of randomized words
+const generateWordBatch = (
+  count = 120,
+  bankKey = 'general',
+  includePunctuation = false,
+  includeNumbers = false
+) => {
+  const source = WORD_BANKS[bankKey] || WORD_BANKS.general;
+  let generated = [];
+
+  if (bankKey === 'ssc' || bankKey === 'quotes') {
+    while (generated.length < count) {
+      const sentence = source[Math.floor(Math.random() * source.length)];
+      const sentenceWords = sentence.split(' ');
+      generated.push(...sentenceWords);
+    }
+  } else {
+    for (let i = 0; i < count; i++) {
+      let word = source[Math.floor(Math.random() * source.length)];
+      if (includePunctuation && Math.random() < 0.25) {
+        const p = PUNCTUATIONS[Math.floor(Math.random() * PUNCTUATIONS.length)];
+        word += p;
+      }
+      if (includeNumbers && Math.random() < 0.2) {
+        const num = NUMBERS[Math.floor(Math.random() * NUMBERS.length)];
+        word = num;
+      }
+      generated.push(word);
+    }
+  }
+  return generated;
+};
+
+const drawRoundedRect = (ctx, x, y, width, height, radius) => {
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + width - radius, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+  ctx.lineTo(x + width, y + height - radius);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+  ctx.lineTo(x + radius, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+};
+
+const createScorecardImage = ({
+  netWpm,
+  accuracy,
+  rawWpm,
+  consistency,
+  correctCharsCount,
+  errorCharsCount,
+  extraCharsCount,
+  missedCharsCount,
+  correctWordsCount,
+  incorrectWordsCount,
+  actualTimeTaken,
+  categoryLabel,
+  modeLabel,
+  isSscQualified,
+  speedRatingLabel,
+}) => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1200;
+  canvas.height = 675;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // 1. Background
+  const bgGrad = ctx.createLinearGradient(0, 0, 1200, 675);
+  bgGrad.addColorStop(0, '#0a0f1d');
+  bgGrad.addColorStop(0.5, '#0f172a');
+  bgGrad.addColorStop(1, '#1e293b');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, 1200, 675);
+
+  // Ambient glows
+  const glow1 = ctx.createRadialGradient(220, 160, 10, 220, 160, 420);
+  glow1.addColorStop(0, 'rgba(245, 158, 11, 0.16)');
+  glow1.addColorStop(1, 'rgba(245, 158, 11, 0)');
+  ctx.fillStyle = glow1;
+  ctx.fillRect(0, 0, 1200, 675);
+
+  const glow2 = ctx.createRadialGradient(950, 160, 10, 950, 160, 420);
+  glow2.addColorStop(0, 'rgba(16, 185, 129, 0.14)');
+  glow2.addColorStop(1, 'rgba(16, 185, 129, 0)');
+  ctx.fillStyle = glow2;
+  ctx.fillRect(0, 0, 1200, 675);
+
+  // Outer border
+  drawRoundedRect(ctx, 24, 24, 1152, 627, 24);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // 2. Header
+  // Logo pill
+  drawRoundedRect(ctx, 50, 46, 38, 38, 10);
+  const logoGrad = ctx.createLinearGradient(50, 46, 88, 84);
+  logoGrad.addColorStop(0, '#f59e0b');
+  logoGrad.addColorStop(1, '#d97706');
+  ctx.fillStyle = logoGrad;
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 22px system-ui, -apple-system, sans-serif';
+  ctx.fillText('EM', 56, 73);
+
+  // Brand title
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 24px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Education Masters', 100, 68);
+
+  ctx.fillStyle = '#f59e0b';
+  ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
+  ctx.fillText('OFFICIAL TYPING SPEED BENCHMARK SCORECARD', 102, 85);
+
+  // Right Header Info Chips
+  const dateStr = new Date().toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  drawRoundedRect(ctx, 840, 48, 310, 36, 12);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`${dateStr} • ${categoryLabel} • ${modeLabel}`, 854, 71);
+
+  // 3. Four Metric Cards Row
+  const totalChars = correctCharsCount + errorCharsCount + extraCharsCount;
+  const strokeRate = Math.round((totalChars / (actualTimeTaken || 1)) * 10) / 10;
+
+  // Card 1: Net WPM
+  drawRoundedRect(ctx, 50, 110, 260, 160, 18);
+  ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(245, 158, 11, 0.4)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fbbf24';
+  ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+  ctx.fillText('⚡ NET SPEED', 70, 138);
+
+  ctx.fillStyle = '#f59e0b';
+  ctx.font = '900 58px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(String(netWpm), 70, 204);
+
+  ctx.fillStyle = '#d97706';
+  ctx.font = 'bold 16px system-ui, -apple-system, sans-serif';
+  ctx.fillText('WPM', 70 + ctx.measureText(String(netWpm)).width + 8, 194);
+
+  // Rating pill
+  drawRoundedRect(ctx, 70, 224, 180, 26, 8);
+  ctx.fillStyle = 'rgba(245, 158, 11, 0.15)';
+  ctx.fill();
+  ctx.fillStyle = '#fef3c7';
+  ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
+  ctx.fillText(speedRatingLabel, 80, 241);
+
+  // Card 2: Accuracy
+  drawRoundedRect(ctx, 330, 110, 260, 160, 18);
+  ctx.fillStyle = 'rgba(16, 185, 129, 0.08)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(16, 185, 129, 0.4)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#34d399';
+  ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+  ctx.fillText('🎯 ACCURACY', 350, 138);
+
+  ctx.fillStyle = '#10b981';
+  ctx.font = '900 58px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(`${accuracy}%`, 350, 204);
+
+  ctx.fillStyle = '#6ee7b7';
+  ctx.font = '12px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`${correctCharsCount} of ${totalChars} clean keystrokes`, 350, 241);
+
+  // Card 3: Raw WPM
+  drawRoundedRect(ctx, 610, 110, 260, 160, 18);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+  ctx.fillText('📈 RAW SPEED', 630, 138);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '900 58px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(String(rawWpm), 630, 204);
+
+  ctx.fillStyle = '#64748b';
+  ctx.font = 'bold 16px system-ui, -apple-system, sans-serif';
+  ctx.fillText('WPM', 630 + ctx.measureText(String(rawWpm)).width + 8, 194);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '12px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`${strokeRate} keystrokes / second`, 630, 241);
+
+  // Card 4: Consistency
+  drawRoundedRect(ctx, 890, 110, 260, 160, 18);
+  ctx.fillStyle = 'rgba(99, 102, 241, 0.06)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(99, 102, 241, 0.3)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#a5b4fc';
+  ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+  ctx.fillText('📊 CONSISTENCY', 910, 138);
+
+  ctx.fillStyle = '#818cf8';
+  ctx.font = '900 58px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(`${consistency}%`, 910, 204);
+
+  ctx.fillStyle = '#c7d2fe';
+  ctx.font = '12px system-ui, -apple-system, sans-serif';
+  ctx.fillText(consistency >= 85 ? 'Very Smooth Rhythm' : 'Variable Typing Rhythm', 910, 241);
+
+  // 4. Govt Exam Benchmark Card
+  drawRoundedRect(ctx, 50, 290, 1100, 110, 18);
+  if (isSscQualified) {
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.12)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = '#34d399';
+    ctx.font = 'bold 18px system-ui, -apple-system, sans-serif';
+    ctx.fillText('🎉 QUALIFIED FOR SSC CGL & RRB NTPC BENCHMARK', 76, 326);
+
+    ctx.fillStyle = '#a7f3d0';
+    ctx.font = '13px system-ui, -apple-system, sans-serif';
+    ctx.fillText(
+      `Your verified net speed of ${netWpm} WPM and ${accuracy}% accuracy exceeds the official government exam qualification threshold (35 WPM @ 95% Acc).`,
+      76,
+      352
+    );
+
+    // Full progress bar
+    drawRoundedRect(ctx, 76, 368, 1048, 12, 6);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.fill();
+    drawRoundedRect(ctx, 76, 368, 1048, 12, 6);
+    ctx.fillStyle = '#10b981';
+    ctx.fill();
+  } else {
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.1)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.4)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = 'bold 18px system-ui, -apple-system, sans-serif';
+    ctx.fillText('🎯 PRACTICE NEEDED FOR SSC CGL BENCHMARK (35 WPM @ 95% ACC)', 76, 326);
+
+    const diffWpm = Math.max(0, 35 - netWpm);
+    ctx.fillStyle = '#fde68a';
+    ctx.font = '13px system-ui, -apple-system, sans-serif';
+    ctx.fillText(
+      `Current score: ${netWpm} WPM with ${accuracy}% accuracy. You need ${diffWpm} more WPM to qualify for SSC CGL & Railway exams.`,
+      76,
+      352
+    );
+
+    // Progress bar
+    drawRoundedRect(ctx, 76, 368, 1048, 12, 6);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.fill();
+
+    const pct = Math.min(1, Math.max(0.04, netWpm / 35));
+    drawRoundedRect(ctx, 76, 368, Math.round(1048 * pct), 12, 6);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fill();
+  }
+
+  // 5. Diagnostics Grid
+  drawRoundedRect(ctx, 50, 420, 1100, 125, 18);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  const cols = [
+    { label: 'CORRECT CHARS', val: correctCharsCount, color: '#34d399' },
+    { label: 'INCORRECT CHARS', val: errorCharsCount, color: '#f87171' },
+    { label: 'EXTRA CHARS', val: extraCharsCount, color: '#fbbf24' },
+    { label: 'MISSED CHARS', val: missedCharsCount, color: '#94a3b8' },
+    { label: 'RIGHT WORDS', val: correctWordsCount, color: '#34d399' },
+    { label: 'WRONG WORDS', val: incorrectWordsCount, color: '#f87171' },
+  ];
+
+  const colWidth = 1100 / cols.length;
+  cols.forEach((col, idx) => {
+    const cx = 50 + idx * colWidth;
+    ctx.fillStyle = '#64748b';
+    ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';
+    ctx.fillText(col.label, cx + 18, 458);
+
+    ctx.fillStyle = col.color;
+    ctx.font = 'bold 36px ui-monospace, SFMono-Regular, monospace';
+    ctx.fillText(String(col.val), cx + 18, 502);
+
+    if (idx < cols.length - 1) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + colWidth, 440);
+      ctx.lineTo(cx + colWidth, 520);
+      ctx.stroke();
+    }
+  });
+
+  // 6. Footer
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(50, 570);
+  ctx.lineTo(1150, 570);
+  ctx.stroke();
+
+  ctx.fillStyle = '#64748b';
+  ctx.font = '13px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Verified Typing Speed Benchmark • Education Masters India', 50, 608);
+
+  ctx.fillStyle = '#f59e0b';
+  ctx.font = 'bold 15px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText('educationmasters.in/typing-test', 870, 608);
+
+  return canvas;
+};
+
 export default function TypingTestPage() {
+  const router = useRouter();
   const { data: session } = useSession();
   const { openAuthModal } = useAuthModal();
   const { showToast } = useToast();
   const isAuthenticated = Boolean(session?.user);
+
+  const handleBack = useCallback(() => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push('/');
+    }
+  }, [router]);
 
   // Navigation Modals
   const [isTypingModalOpen, setIsTypingModalOpen] = useState(false);
@@ -110,7 +509,7 @@ export default function TypingTestPage() {
   const [soundEnabled, setSoundEnabled] = useState(true);
 
   // Engine State
-  const [words, setWords] = useState([]);
+  const [words, setWords] = useState(() => generateWordBatch(180, 'general', false, false));
   const [userInput, setUserInput] = useState('');
   const [currWordIdx, setCurrWordIdx] = useState(0);
   const [status, setStatus] = useState('idle'); // 'idle' | 'typing' | 'finished'
@@ -126,6 +525,12 @@ export default function TypingTestPage() {
   // Real-time tracking history for graph
   const [historyData, setHistoryData] = useState([]);
   const [hoveredGraphPoint, setHoveredGraphPoint] = useState(null);
+
+  // Scorecard Snapshot & Share State
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [capturedShot, setCapturedShot] = useState(null); // { dataUrl, blob }
+  const [isShutterFlashing, setIsShutterFlashing] = useState(false);
+  const [isImageCopied, setIsImageCopied] = useState(false);
 
   // Detailed Character Breakdown
   const [correctCharsCount, setCorrectCharsCount] = useState(0);
@@ -163,7 +568,7 @@ export default function TypingTestPage() {
   }, [openAuthModal, showToast]);
 
   // Toggle Full Screen Functionality
-  const toggleFullscreen = () => {
+  const toggleFullscreen = useCallback(() => {
     if (!isFullscreen) {
       const elem = document.documentElement;
       if (elem.requestFullscreen) {
@@ -180,7 +585,7 @@ export default function TypingTestPage() {
       }
       setIsFullscreen(false);
     }
-  };
+  }, [isFullscreen]);
 
   // Sync state if user presses browser native Esc/F11 for fullscreen
   useEffect(() => {
@@ -197,7 +602,7 @@ export default function TypingTestPage() {
   }, []);
 
   // Mechanical Key Sound Effect
-  const playClickSound = (isError = false) => {
+  const playClickSound = useCallback((isError = false) => {
     if (!soundEnabled || typeof window === 'undefined') return;
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -216,35 +621,7 @@ export default function TypingTestPage() {
     } catch {
       // ignore audio context restrictions
     }
-  };
-
-  // Helper to generate a batch of randomized words
-  const generateWordBatch = (count = 120, bankKey = categoryBank) => {
-    const source = WORD_BANKS[bankKey] || WORD_BANKS.general;
-    let generated = [];
-
-    if (bankKey === 'ssc' || bankKey === 'quotes') {
-      while (generated.length < count) {
-        const sentence = source[Math.floor(Math.random() * source.length)];
-        const sentenceWords = sentence.split(' ');
-        generated.push(...sentenceWords);
-      }
-    } else {
-      for (let i = 0; i < count; i++) {
-        let word = source[Math.floor(Math.random() * source.length)];
-        if (includePunctuation && Math.random() < 0.25) {
-          const p = PUNCTUATIONS[Math.floor(Math.random() * PUNCTUATIONS.length)];
-          word += p;
-        }
-        if (includeNumbers && Math.random() < 0.2) {
-          const num = NUMBERS[Math.floor(Math.random() * NUMBERS.length)];
-          word = num;
-        }
-        generated.push(word);
-      }
-    }
-    return generated;
-  };
+  }, [soundEnabled]);
 
   const startTimeRef = useRef(null);
   const statsRef = useRef({ correct: 0, error: 0, extra: 0 });
@@ -259,13 +636,18 @@ export default function TypingTestPage() {
   }, [correctCharsCount, errorCharsCount, extraCharsCount]);
 
   // Reset Test
-  const resetTest = () => {
+  const resetTest = useCallback((overrides = {}) => {
     if (timerRef.current) clearInterval(timerRef.current);
     startTimeRef.current = null;
     setStatus('idle');
     setUserInput('');
     setCurrWordIdx(0);
-    setTimeLeft(duration);
+    const targetDuration = overrides.duration ?? duration;
+    const targetBank = overrides.categoryBank ?? categoryBank;
+    const targetPunct = overrides.includePunctuation ?? includePunctuation;
+    const targetNums = overrides.includeNumbers ?? includeNumbers;
+
+    setTimeLeft(targetDuration);
     setElapsedSeconds(0);
     setHistoryData([]);
     setCorrectCharsCount(0);
@@ -278,19 +660,15 @@ export default function TypingTestPage() {
     setHoveredGraphPoint(null);
     setLineTranslateY(0);
 
-    const initialBatch = generateWordBatch(180, categoryBank);
+    const initialBatch = generateWordBatch(180, targetBank, targetPunct, targetNums);
     setWords(initialBatch);
 
     setTimeout(() => {
-      if (isAuthenticated && inputRef.current) {
+      if (inputRef.current) {
         inputRef.current.focus();
       }
     }, 50);
-  };
-
-  useEffect(() => {
-    resetTest();
-  }, [mode, duration, wordCountOption, categoryBank, includePunctuation, includeNumbers]);
+  }, [duration, categoryBank, includePunctuation, includeNumbers]);
 
   // Smooth line scrolling offset monitor
   useEffect(() => {
@@ -358,7 +736,7 @@ export default function TypingTestPage() {
   // Keyboard listener: Tab to restart, Esc for fullscreen, auto-start timer on first keypress
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.key === 'Tab') {
+      if (e.key === 'Tab' || (e.key === 'Enter' && status === 'finished')) {
         e.preventDefault();
         resetTest();
         return;
@@ -397,7 +775,7 @@ export default function TypingTestPage() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [status, isFullscreen, isAuthenticated, promptRegistration]);
+  }, [status, isFullscreen, isAuthenticated, promptRegistration, resetTest, toggleFullscreen]);
 
   // Handle Input Typing
   const handleInputChange = (e) => {
@@ -480,7 +858,12 @@ export default function TypingTestPage() {
         if (timerRef.current) clearInterval(timerRef.current);
       } else {
         if (currWordIdx + 15 >= words.length) {
-          const newWords = generateWordBatch(100, categoryBank);
+          const newWords = generateWordBatch(
+            100,
+            categoryBank,
+            includePunctuation,
+            includeNumbers
+          );
           setWords((prev) => [...prev, ...newWords]);
         }
         setCurrWordIdx((idx) => idx + 1);
@@ -515,6 +898,191 @@ export default function TypingTestPage() {
   }, [historyData]);
 
   const isSscQualified = netWpm >= 35 && accuracy >= 95;
+  const speedRating = useMemo(() => getSpeedRating(netWpm), [netWpm]);
+
+  // Capture Scorecard Shot & Trigger Sharing
+  const handleCaptureAndShare = useCallback(() => {
+    // 1. Shutter flash effect & sound
+    setIsShutterFlashing(true);
+    playClickSound(false);
+    setTimeout(() => setIsShutterFlashing(false), 220);
+
+    // 2. Generate HD Scorecard on Canvas
+    const canvas = createScorecardImage({
+      netWpm,
+      accuracy,
+      rawWpm,
+      consistency,
+      correctCharsCount,
+      errorCharsCount,
+      extraCharsCount,
+      missedCharsCount,
+      correctWordsCount,
+      incorrectWordsCount,
+      actualTimeTaken,
+      categoryLabel: CATEGORY_LABELS[categoryBank] || 'General English',
+      modeLabel: mode === 'time' ? `${duration}s Limit` : `${wordCountOption} Words`,
+      isSscQualified,
+      speedRatingLabel: speedRating.label,
+    });
+
+    if (!canvas) {
+      showToast({
+        type: 'error',
+        title: 'Error',
+        message: 'Could not generate scorecard shot.',
+      });
+      return;
+    }
+
+    const dataUrl = canvas.toDataURL('image/png');
+    canvas.toBlob((blob) => {
+      setCapturedShot({ dataUrl, blob });
+      setIsShareModalOpen(true);
+      showToast({
+        type: 'success',
+        title: '📸 Shot Captured!',
+        message: 'Your typing scorecard shot is ready to share.',
+      });
+
+      // Attempt native file share if supported
+      if (blob && typeof navigator !== 'undefined' && navigator.canShare) {
+        const file = new File([blob], `typing-score-${netWpm}wpm.png`, {
+          type: 'image/png',
+        });
+        if (navigator.canShare({ files: [file] })) {
+          navigator
+            .share({
+              title: 'Education Masters Typing Scorecard',
+              text: `🎯 I achieved ${netWpm} WPM with ${accuracy}% accuracy on Education Masters Typing Benchmark! Test yours at https://educationmasters.in/typing-test`,
+              files: [file],
+            })
+            .catch(() => {});
+        }
+      }
+    }, 'image/png');
+  }, [
+    netWpm,
+    accuracy,
+    rawWpm,
+    consistency,
+    correctCharsCount,
+    errorCharsCount,
+    extraCharsCount,
+    missedCharsCount,
+    correctWordsCount,
+    incorrectWordsCount,
+    actualTimeTaken,
+    categoryBank,
+    mode,
+    duration,
+    wordCountOption,
+    isSscQualified,
+    speedRating,
+    showToast,
+    playClickSound,
+  ]);
+
+  const handleDownloadShot = useCallback(() => {
+    if (!capturedShot?.dataUrl) return;
+    const a = document.createElement('a');
+    a.href = capturedShot.dataUrl;
+    a.download = `education-masters-typing-score-${netWpm}wpm.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    showToast({
+      type: 'success',
+      title: 'Downloaded!',
+      message: 'Scorecard image saved to downloads.',
+    });
+  }, [capturedShot, netWpm, showToast]);
+
+  const handleCopyShotImage = useCallback(async () => {
+    if (!capturedShot?.blob) return;
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && navigator.clipboard.write) {
+        await navigator.clipboard.write([
+          new ClipboardItem({ 'image/png': capturedShot.blob }),
+        ]);
+        setIsImageCopied(true);
+        setTimeout(() => setIsImageCopied(false), 2000);
+        showToast({
+          type: 'success',
+          title: 'Image Copied!',
+          message: 'Scorecard image copied to clipboard. Press Ctrl+V in WhatsApp, Discord, or Twitter to paste!',
+        });
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+
+    // Fallback: Copy formatted text
+    navigator.clipboard.writeText(
+      `🎯 I achieved ${netWpm} WPM with ${accuracy}% accuracy on Education Masters Typing Benchmark! 🏆\n${
+        isSscQualified ? '✅ Qualified for SSC CGL & RRB NTPC Benchmark!\n' : ''
+      }Test your typing speed at https://educationmasters.in/typing-test`
+    );
+    showToast({
+      type: 'info',
+      title: 'Text Copied!',
+      message: 'Direct image copying restricted; score text copied instead.',
+    });
+  }, [capturedShot, netWpm, accuracy, isSscQualified, showToast]);
+
+  const handleShareWhatsApp = useCallback(() => {
+    const text = encodeURIComponent(
+      `🎯 I achieved *${netWpm} WPM* with *${accuracy}% accuracy* on Education Masters Typing Benchmark! 🏆\n${
+        isSscQualified ? '✅ Qualified for SSC CGL & RRB NTPC Benchmark!\n' : ''
+      }Check your typing speed at: https://educationmasters.in/typing-test`
+    );
+    window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank');
+  }, [netWpm, accuracy, isSscQualified]);
+
+  const handleNativeOrTextShare = useCallback(async () => {
+    const shareText = `🎯 I achieved ${netWpm} WPM with ${accuracy}% accuracy on Education Masters Typing Benchmark! 🏆\n${
+      isSscQualified ? '✅ Qualified for SSC CGL & RRB NTPC Benchmark!\n' : ''
+    }Check your typing speed at: https://educationmasters.in/typing-test`;
+
+    if (capturedShot?.blob && typeof navigator !== 'undefined' && navigator.canShare) {
+      try {
+        const file = new File([capturedShot.blob], `typing-score-${netWpm}wpm.png`, {
+          type: 'image/png',
+        });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: 'Education Masters Typing Scorecard',
+            text: shareText,
+            files: [file],
+          });
+          return;
+        }
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+      }
+    }
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Education Masters Typing Scorecard',
+          text: shareText,
+          url: 'https://educationmasters.in/typing-test',
+        });
+        return;
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+      }
+    }
+
+    navigator.clipboard.writeText(shareText);
+    showToast({
+      type: 'success',
+      title: 'Copied!',
+      message: 'Score text copied to clipboard.',
+    });
+  }, [capturedShot, netWpm, accuracy, isSscQualified, showToast]);
 
   return (
     <div
@@ -528,17 +1096,29 @@ export default function TypingTestPage() {
 
       {/* VIEWPORT CONTAINER */}
       <main
-        className={`w-full flex flex-col justify-between ${isFullscreen
-          ? 'flex-1 max-w-6xl mx-auto py-2'
-          : 'h-[60vh] min-h-[480px] px-4 sm:px-8 lg:px-12 py-4'
+        className={`w-full flex-1 flex flex-col ${isFullscreen
+          ? 'max-w-8xl mx-auto py-2'
+          : 'max-w-8xl mx-auto px-4 sm:px-6 lg:px-8 py-6'
           }`}
       >
         {/* Top Control Toolbar */}
         {status !== 'finished' && (
           <div className="w-full bg-slate-100/70 p-2 sm:p-2.5 rounded-2xl mb-4 sm:mb-6 flex flex-wrap items-center justify-between gap-3 animate-in fade-in duration-300">
-            {/* Category Selector Tabs */}
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1 px-1.5">
+            {/* Left Controls: Back + Category Selector Tabs */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200/90 shadow-2xs transition active:scale-95 cursor-pointer"
+                title="Go Back"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back</span>
+              </button>
+
+              <div className="h-4 w-px bg-slate-300 hidden sm:block" />
+
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1 px-1">
                 <Layers className="w-3 h-3 text-amber-500" />
                 <span>CATEGORY:</span>
               </span>
@@ -553,7 +1133,10 @@ export default function TypingTestPage() {
               ].map((bank) => (
                 <button
                   key={bank.id}
-                  onClick={() => setCategoryBank(bank.id)}
+                  onClick={() => {
+                    setCategoryBank(bank.id);
+                    resetTest({ categoryBank: bank.id });
+                  }}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition cursor-pointer ${categoryBank === bank.id
                     ? 'bg-amber-500 text-white font-bold shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -567,7 +1150,11 @@ export default function TypingTestPage() {
             {/* Mode, Punctuation, Sound & Full Screen Controls */}
             <div className="flex items-center gap-1.5 flex-wrap">
               <button
-                onClick={() => setIncludePunctuation(!includePunctuation)}
+                onClick={() => {
+                  const next = !includePunctuation;
+                  setIncludePunctuation(next);
+                  resetTest({ includePunctuation: next });
+                }}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${includePunctuation
                   ? 'bg-amber-500 text-white font-bold shadow-xs'
                   : 'text-slate-500 hover:text-slate-900'
@@ -577,7 +1164,11 @@ export default function TypingTestPage() {
               </button>
 
               <button
-                onClick={() => setIncludeNumbers(!includeNumbers)}
+                onClick={() => {
+                  const next = !includeNumbers;
+                  setIncludeNumbers(next);
+                  resetTest({ includeNumbers: next });
+                }}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${includeNumbers
                   ? 'bg-amber-500 text-white font-bold shadow-xs'
                   : 'text-slate-500 hover:text-slate-900'
@@ -589,7 +1180,10 @@ export default function TypingTestPage() {
               <div className="h-3.5 w-px bg-slate-300 mx-1" />
 
               <button
-                onClick={() => setMode('time')}
+                onClick={() => {
+                  setMode('time');
+                  resetTest();
+                }}
                 className={`px-2.5 py-1 rounded-lg text-[11px] transition flex items-center gap-1 cursor-pointer ${mode === 'time'
                   ? 'bg-amber-500 text-white font-bold shadow-xs'
                   : 'text-slate-500 hover:text-slate-900'
@@ -600,7 +1194,10 @@ export default function TypingTestPage() {
               </button>
 
               <button
-                onClick={() => setMode('words')}
+                onClick={() => {
+                  setMode('words');
+                  resetTest();
+                }}
                 className={`px-2.5 py-1 rounded-lg text-[11px] transition flex items-center gap-1 cursor-pointer ${mode === 'words'
                   ? 'bg-amber-500 text-white font-bold shadow-xs'
                   : 'text-slate-500 hover:text-slate-900'
@@ -614,7 +1211,10 @@ export default function TypingTestPage() {
                   {[15, 30, 60, 120].map((sec) => (
                     <button
                       key={sec}
-                      onClick={() => setDuration(sec)}
+                      onClick={() => {
+                        setDuration(sec);
+                        resetTest({ duration: sec });
+                      }}
                       className={`px-2 py-0.5 rounded transition cursor-pointer ${duration === sec
                         ? 'bg-amber-500 text-white shadow-xs'
                         : 'hover:text-slate-900'
@@ -897,114 +1497,307 @@ export default function TypingTestPage() {
               </div>
             </div>
 
-            {/* Restart Control Button */}
-            <div className="flex flex-col items-center justify-center mt-4 gap-1">
-              <button
-                onClick={resetTest}
-                className="p-2.5 rounded-full bg-white border border-slate-200/80 text-slate-500 hover:text-amber-600 hover:border-amber-400 hover:shadow-xs transition group cursor-pointer"
-                title="Restart Test (Tab + Enter)"
-              >
-                <RotateCcw className="w-4 h-4 group-hover:rotate-180 transition-transform duration-300" />
-              </button>
+            {/* Active Canvas Action Controls */}
+            <div className="flex flex-col items-center justify-center mt-5 gap-2">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={resetTest}
+                  className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-200/90 text-slate-700 hover:text-amber-600 hover:border-amber-400 hover:shadow-xs text-xs font-bold transition group cursor-pointer"
+                  title="Restart Test (Tab + Enter)"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 group-hover:rotate-180 transition-transform duration-300" />
+                  <span>Restart Test</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBack}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-slate-200/90 text-slate-600 hover:text-slate-900 hover:border-slate-300 hover:shadow-xs text-xs font-semibold transition cursor-pointer"
+                  title="Go Back"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back</span>
+                </button>
+              </div>
               <span className="text-[10px] font-mono text-slate-400">
                 press{' '}
                 <kbd className="px-1 py-0.5 bg-slate-200/80 rounded text-slate-700 font-bold">
                   tab
-                </kbd>{' '}
-                +{' '}
-                <kbd className="px-1 py-0.5 bg-slate-200/80 rounded text-slate-700 font-bold">
-                  enter
                 </kbd>{' '}
                 to restart {isFullscreen && '• esc to exit full screen'}
               </span>
             </div>
           </div>
         ) : (
-          /* 3. MONKEYTYPE RESULT SCREEN - CLEAN, FRAMELESS, BALANCED FONTS */
-          <div className="w-full space-y-6 my-2 animate-in fade-in zoom-in-95 duration-300">
-            {/* Top WPM & Qualification Row */}
-            <div className="w-full flex flex-col md:flex-row items-center justify-between gap-6 py-2 px-1">
-              {/* Primary WPM & Acc Hero Numbers */}
-              <div className="flex items-center gap-8 sm:gap-12">
+          /* 3. RESULT SCREEN - ENHANCED, MODERN, PROFESSIONAL */
+          <div className="w-full space-y-5 my-2 animate-in fade-in zoom-in-95 duration-300">
+            {/* Top Navigation & Status Header */}
+            <div className="w-full bg-white/90 border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3 sm:gap-4">
+                <button
+                  type="button"
+                  onClick={handleBack}
+                  className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 hover:text-slate-900 text-xs font-bold transition active:scale-95 cursor-pointer shadow-2xs"
+                  title="Back to Previous Page"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Back</span>
+                </button>
+                <div className="h-6 w-px bg-slate-200 hidden sm:block" />
                 <div>
-                  <div className="text-[11px] uppercase font-bold tracking-wider text-slate-400">
-                    wpm
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
+                      Typing Performance Summary
+                    </h2>
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200/80">
+                      {CATEGORY_LABELS[categoryBank] || 'General English'}
+                    </span>
                   </div>
-                  <div className="text-4xl sm:text-5xl font-black text-amber-500 font-mono tracking-tight">
-                    {netWpm}
-                  </div>
-                </div>
-
-                <div className="h-12 w-px bg-slate-200" />
-
-                <div>
-                  <div className="text-[11px] uppercase font-bold tracking-wider text-slate-400">
-                    acc
-                  </div>
-                  <div className="text-4xl sm:text-5xl font-black text-emerald-500 font-mono tracking-tight">
-                    {accuracy}%
-                  </div>
-                </div>
-
-                <div className="h-12 w-px bg-slate-200" />
-
-                {/* Word Stats breakdown */}
-                <div>
-                  <div className="text-[11px] uppercase font-bold tracking-wider text-slate-400">
-                    words (right / wrong)
-                  </div>
-                  <div className="text-3xl sm:text-4xl font-black font-mono tracking-tight flex items-center gap-1.5">
-                    <span className="text-emerald-600" title="Right Words">{correctWordsCount}</span>
-                    <span className="text-slate-300 text-2xl font-light">/</span>
-                    <span className="text-red-500" title="Wrong Words">{incorrectWordsCount}</span>
-                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {mode === 'time' ? `${duration}s Time Limit` : `${wordCountOption} Words`} • Completed in {actualTimeTaken}s
+                  </p>
                 </div>
               </div>
 
-              {/* Qualification Status Badge */}
-              <div className="flex items-center gap-2.5 bg-emerald-50 border border-emerald-200/60 rounded-2xl px-4 py-2.5">
-                {isSscQualified ? (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
-                ) : (
-                  <AlertCircle className="w-5 h-5 text-amber-500 shrink-0" />
-                )}
-                <div>
+              {/* Top Quick Actions */}
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleCaptureAndShare}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100/80 text-emerald-800 border border-emerald-200/80 text-xs font-bold transition active:scale-95 cursor-pointer shadow-2xs group"
+                  title="Take Scorecard Shot & Share"
+                >
+                  <Camera className="w-3.5 h-3.5 text-emerald-600 group-hover:scale-110 transition-transform duration-200" />
+                  <span>Share Shot 📸</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={resetTest}
+                  className="flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-xs hover:shadow-md transition active:scale-95 cursor-pointer group"
+                  title="Restart Test (Tab + Enter)"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 group-hover:rotate-180 transition-transform duration-300" />
+                  <span>Restart Test</span>
+                  <span className="hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded bg-amber-700/40 text-amber-100 font-mono">
+                    Tab + Enter
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* 4 Hero Metric Cards Grid */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+              {/* Card 1: Net WPM */}
+              <div className="bg-gradient-to-br from-amber-50/80 via-white to-amber-50/30 border border-amber-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs relative overflow-hidden group hover:border-amber-300 transition">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1">
+                    <Zap className="w-3.5 h-3.5 text-amber-500" />
+                    <span>Net Speed</span>
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] border ${speedRating.color}`}>
+                    {speedRating.label}
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-4xl sm:text-5xl font-black font-mono tracking-tight text-amber-500">
+                    {netWpm}
+                  </span>
+                  <span className="text-xs font-bold text-amber-700/80 uppercase">WPM</span>
+                </div>
+                <div className="mt-2.5 pt-2 border-t border-amber-200/50 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>Net words per minute</span>
+                  <span className="font-semibold text-slate-700">{netWpm * 5} cpm</span>
+                </div>
+              </div>
+
+              {/* Card 2: Accuracy */}
+              <div className="bg-gradient-to-br from-emerald-50/80 via-white to-emerald-50/30 border border-emerald-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs relative overflow-hidden group hover:border-emerald-300 transition">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 flex items-center gap-1">
+                    <Target className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Accuracy</span>
+                  </span>
                   <span
-                    className={`text-xs sm:text-sm font-extrabold block ${isSscQualified ? 'text-emerald-700' : 'text-amber-700'
+                    className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${accuracy >= 95
+                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                      : accuracy >= 90
+                        ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                        : 'bg-amber-100 text-amber-800 border border-amber-200'
                       }`}
                   >
-                    {isSscQualified ? 'QUALIFIED FOR SSC CGL' : 'PRACTICE NEEDED FOR 35 WPM'}
+                    {accuracy >= 95 ? 'High Precision' : accuracy >= 90 ? 'Good' : 'Needs Practice'}
                   </span>
-                  <span className="text-[10px] text-slate-500 font-medium">
-                    Target: 35 WPM @ 95% Acc
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-4xl sm:text-5xl font-black font-mono tracking-tight text-emerald-500">
+                    {accuracy}%
+                  </span>
+                </div>
+                <div className="mt-2.5 pt-2 border-t border-emerald-200/50 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>Clean keystroke ratio</span>
+                  <span className="font-semibold text-emerald-700">{correctCharsCount} / {totalTypedCharacters}</span>
+                </div>
+              </div>
+
+              {/* Card 3: Raw WPM */}
+              <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs relative overflow-hidden group hover:border-slate-300 transition">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                    <TrendingUp className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Raw Speed</span>
+                  </span>
+                  <span className="text-[10px] font-semibold text-slate-400">Total strokes</span>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-4xl sm:text-5xl font-black font-mono tracking-tight text-slate-800">
+                    {rawWpm}
+                  </span>
+                  <span className="text-xs font-bold text-slate-400 uppercase">WPM</span>
+                </div>
+                <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>Stroke rate</span>
+                  <span className="font-semibold text-slate-700">
+                    {Math.round((totalTypedCharacters / (actualTimeTaken || 1)) * 10) / 10} c/s
+                  </span>
+                </div>
+              </div>
+
+              {/* Card 4: Consistency */}
+              <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs relative overflow-hidden group hover:border-slate-300 transition">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                    <BarChart2 className="w-3.5 h-3.5 text-indigo-500" />
+                    <span>Consistency</span>
+                  </span>
+                  <span className="text-[10px] font-semibold text-indigo-600">Pace Stability</span>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-4xl sm:text-5xl font-black font-mono tracking-tight text-indigo-600">
+                    {consistency}%
+                  </span>
+                </div>
+                <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>Rhythm variance</span>
+                  <span className="font-semibold text-indigo-700">
+                    {consistency >= 85 ? 'Very Smooth' : 'Fluctuating'}
                   </span>
                 </div>
               </div>
             </div>
 
+            {/* Govt Exam Benchmark / SSC Qualification Card */}
+            <div
+              className={`p-4 sm:p-5 rounded-2xl border transition-all ${isSscQualified
+                ? 'bg-gradient-to-r from-emerald-500/10 via-teal-50/50 to-emerald-500/5 border-emerald-300 shadow-2xs'
+                : 'bg-gradient-to-r from-amber-500/10 via-orange-50/50 to-amber-500/5 border-amber-300 shadow-2xs'
+                }`}
+            >
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="flex items-start gap-3.5">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-sm ${isSscQualified
+                      ? 'bg-emerald-500 text-white'
+                      : 'bg-amber-500 text-white'
+                      }`}
+                  >
+                    {isSscQualified ? (
+                      <CheckCircle2 className="w-5 h-5" />
+                    ) : (
+                      <AlertCircle className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4
+                        className={`text-sm sm:text-base font-bold ${isSscQualified ? 'text-emerald-900' : 'text-amber-900'
+                          }`}
+                      >
+                        {isSscQualified
+                          ? 'QUALIFIED FOR SSC CGL & RRB NTPC BENCHMARK 🎉'
+                          : 'PRACTICE NEEDED FOR SSC CGL / CHSL BENCHMARK'}
+                      </h4>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${isSscQualified
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-amber-600 text-white'
+                          }`}
+                      >
+                        Target: 35 WPM @ 95% Acc
+                      </span>
+                    </div>
+                    <p
+                      className={`text-xs mt-1 leading-relaxed ${isSscQualified ? 'text-emerald-800' : 'text-amber-800'
+                        }`}
+                    >
+                      {isSscQualified
+                        ? `Congratulations! Your score of ${netWpm} WPM and ${accuracy}% accuracy exceeds the government exam qualification threshold (35 WPM @ 95% accuracy).`
+                        : `Current net speed: ${netWpm} WPM with ${accuracy}% accuracy. You are ${Math.max(
+                          0,
+                          35 - netWpm
+                        )} WPM away from the 35 WPM qualifying benchmark. Regular daily typing practice will help build muscle memory.`}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Benchmark Progress Meter */}
+                <div className="min-w-[210px] bg-white/90 rounded-xl p-3 border border-slate-200/80 shadow-2xs shrink-0">
+                  <div className="flex justify-between text-[11px] font-bold mb-1.5">
+                    <span className="text-slate-600">35 WPM Target Progress</span>
+                    <span
+                      className={
+                        netWpm >= 35 ? 'text-emerald-600' : 'text-amber-600'
+                      }
+                    >
+                      {Math.min(100, Math.round((netWpm / 35) * 100))}%
+                    </span>
+                  </div>
+                  <div className="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${netWpm >= 35
+                        ? 'bg-emerald-500'
+                        : 'bg-gradient-to-r from-amber-400 to-amber-500'
+                        }`}
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.max(4, Math.round((netWpm / 35) * 100))
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex justify-between text-[10px] text-slate-400 mt-1 font-mono">
+                    <span>0 WPM</span>
+                    <span className="font-bold text-slate-600">35 WPM</span>
+                    <span>70+ WPM</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             {/* PERFORMANCE SVG GRAPH */}
-            <div className="w-full bg-white/70 border border-slate-200/60 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
-                  <Flame className="w-3.5 h-3.5 text-amber-500" />
+            <div className="w-full bg-white/90 border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                  <Flame className="w-4 h-4 text-amber-500" />
                   <span>Performance Over Time</span>
                 </h3>
-                <div className="flex items-center gap-4 text-[11px] font-semibold text-slate-400">
-                  <span className="flex items-center gap-1">
+                <div className="flex items-center gap-4 text-[11px] font-semibold text-slate-500">
+                  <span className="flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" /> WPM
                   </span>
-                  <span className="flex items-center gap-1">
+                  <span className="flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-full bg-slate-400 border border-dashed inline-block" />{' '}
                     Raw WPM
                   </span>
-                  <span className="flex items-center gap-1">
+                  <span className="flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-full bg-red-500 inline-block" /> Errors
                   </span>
                 </div>
               </div>
 
-              {/* REFINED TALL SVG GRAPH CANVAS */}
-              <div className="relative w-full h-[320px] sm:h-[360px] bg-slate-50/60 rounded-xl p-3 border border-slate-100 overflow-hidden flex flex-col justify-end">
+              {/* REFINED SVG GRAPH CANVAS */}
+              <div className="relative w-full h-[240px] sm:h-[280px] bg-slate-50/70 rounded-xl p-3 border border-slate-100 overflow-hidden flex flex-col justify-end">
                 {historyData.length > 1 ? (
                   <svg
                     className="w-full h-full overflow-visible"
@@ -1117,12 +1910,12 @@ export default function TypingTestPage() {
                 )}
 
                 {hoveredGraphPoint && (
-                  <div className="absolute top-3 right-3 bg-slate-900 text-white p-3 rounded-lg text-xs shadow-lg space-y-0.5 animate-in fade-in duration-150">
+                  <div className="absolute top-3 right-3 bg-slate-900 text-white p-3 rounded-xl text-xs shadow-xl space-y-1 animate-in fade-in duration-150 border border-slate-700">
                     <div className="font-bold text-amber-400">
                       Second {hoveredGraphPoint.sec}s
                     </div>
                     <div>
-                      WPM: <span className="font-bold">{hoveredGraphPoint.wpm}</span>
+                      WPM: <span className="font-bold text-white">{hoveredGraphPoint.wpm}</span>
                     </div>
                     <div>
                       Raw WPM:{' '}
@@ -1138,113 +1931,132 @@ export default function TypingTestPage() {
               </div>
             </div>
 
-            {/* SECONDARY STATS - INLINE ROW */}
-            <div className="flex flex-wrap items-center justify-between gap-4 py-2 px-2 border-t border-b border-slate-200/60 font-mono text-xs text-slate-600">
-              <div>
-                <span className="text-slate-400 uppercase text-[10px] font-bold block">
-                  raw wpm
-                </span>
-                <span className="text-base font-extrabold text-slate-800">{rawWpm}</span>
-              </div>
-
-              <div>
-                <span className="text-slate-400 uppercase text-[10px] font-bold block">
-                  consistency
-                </span>
-                <span className="text-base font-extrabold text-slate-800">{consistency}%</span>
-              </div>
-
-              {/* INLINE CHARACTER BREAKDOWN */}
-              <div>
-                <span className="text-slate-400 uppercase text-[10px] font-bold block">
-                  characters
-                </span>
-                <div className="text-sm font-extrabold flex items-center gap-1.5 pt-0.5">
-                  <span className="text-emerald-600" title="Correct">
-                    {correctCharsCount}
+            {/* DIAGNOSTIC BREAKDOWN (Keystrokes & Words Cards) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Characters Breakdown */}
+              <div className="bg-white/90 border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-3 flex items-center justify-between">
+                  <span>Keystroke Analysis</span>
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    Total: <strong className="text-slate-700">{totalTypedCharacters}</strong>
                   </span>
-                  /
-                  <span className="text-red-500" title="Wrong">
-                    {errorCharsCount}
+                </h4>
+                <div className="grid grid-cols-4 gap-2 text-center">
+                  <div className="bg-emerald-50/80 border border-emerald-100 rounded-xl p-2.5">
+                    <span className="text-[10px] font-bold text-emerald-700 block uppercase">Correct</span>
+                    <span className="text-xl sm:text-2xl font-black font-mono text-emerald-600">
+                      {correctCharsCount}
+                    </span>
+                  </div>
+                  <div className="bg-red-50/80 border border-red-100 rounded-xl p-2.5">
+                    <span className="text-[10px] font-bold text-red-700 block uppercase">Incorrect</span>
+                    <span className="text-xl sm:text-2xl font-black font-mono text-red-600">
+                      {errorCharsCount}
+                    </span>
+                  </div>
+                  <div className="bg-amber-50/80 border border-amber-100 rounded-xl p-2.5">
+                    <span className="text-[10px] font-bold text-amber-700 block uppercase">Extra</span>
+                    <span className="text-xl sm:text-2xl font-black font-mono text-amber-600">
+                      {extraCharsCount}
+                    </span>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                    <span className="text-[10px] font-bold text-slate-600 block uppercase">Missed</span>
+                    <span className="text-xl sm:text-2xl font-black font-mono text-slate-600">
+                      {missedCharsCount}
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                  <span>
+                    Accuracy: <strong className="text-emerald-700 font-bold">{accuracy}%</strong>
                   </span>
-                  /
-                  <span className="text-amber-600" title="Extra">
-                    {extraCharsCount}
-                  </span>
-                  /
-                  <span className="text-slate-400" title="Lost">
-                    {missedCharsCount}
+                  <span>
+                    Error Rate:{' '}
+                    <strong className="text-red-600 font-bold">
+                      {totalTypedCharacters > 0 ? (100 - accuracy).toFixed(1) : 0}%
+                    </strong>
                   </span>
                 </div>
               </div>
 
-              <div>
-                <span className="text-slate-400 uppercase text-[10px] font-bold block">
-                  words (right / wrong)
-                </span>
-                <div className="text-sm font-extrabold flex items-center gap-1 pt-0.5">
-                  <span className="text-emerald-600" title="Right Words">
-                    {correctWordsCount}
+              {/* Words Breakdown & Session Info */}
+              <div className="bg-white/90 border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs flex flex-col justify-between">
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-3 flex items-center justify-between">
+                    <span>Word Accuracy &amp; Session</span>
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      Attempted: <strong className="text-slate-700">{correctWordsCount + incorrectWordsCount} words</strong>
+                    </span>
+                  </h4>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="bg-emerald-50/80 border border-emerald-100 rounded-xl p-2.5">
+                      <span className="text-[10px] font-bold text-emerald-700 block uppercase">Right Words</span>
+                      <span className="text-xl sm:text-2xl font-black font-mono text-emerald-600">
+                        {correctWordsCount}
+                      </span>
+                    </div>
+                    <div className="bg-red-50/80 border border-red-100 rounded-xl p-2.5">
+                      <span className="text-[10px] font-bold text-red-700 block uppercase">Wrong Words</span>
+                      <span className="text-xl sm:text-2xl font-black font-mono text-red-600">
+                        {incorrectWordsCount}
+                      </span>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                      <span className="text-[10px] font-bold text-slate-600 block uppercase">Time Taken</span>
+                      <span className="text-xl sm:text-2xl font-black font-mono text-slate-700">
+                        {actualTimeTaken}s
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                  <span>
+                    Category: <strong className="text-slate-700">{CATEGORY_LABELS[categoryBank] || 'General'}</strong>
                   </span>
-                  /
-                  <span className="text-red-500" title="Wrong Words">
-                    {incorrectWordsCount}
+                  <span>
+                    Mode:{' '}
+                    <strong className="text-slate-700">
+                      {mode === 'time' ? `${duration}s Timer` : `${wordCountOption} Words`}
+                    </strong>
                   </span>
                 </div>
-              </div>
-
-              <div>
-                <span className="text-slate-400 uppercase text-[10px] font-bold block">
-                  test type
-                </span>
-                <span className="text-xs font-extrabold text-slate-700 capitalize">
-                  {mode} {duration}s
-                </span>
-              </div>
-
-              <div>
-                <span className="text-slate-400 uppercase text-[10px] font-bold block">
-                  time taken
-                </span>
-                <span className="text-base font-extrabold text-slate-800">
-                  {actualTimeTaken}s
-                </span>
               </div>
             </div>
 
-            {/* Action Buttons */}
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            {/* Prominent Action Buttons Toolbar */}
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-3 pb-2">
               <button
+                type="button"
                 onClick={resetTest}
-                className="bg-amber-500 hover:bg-amber-600 text-white font-extrabold text-xs px-5 py-2.5 rounded-xl shadow-xs flex items-center gap-1.5 transition hover:scale-105 cursor-pointer"
+                className="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white font-bold text-sm px-6 py-3 rounded-xl shadow-md hover:shadow-lg transition-all active:scale-95 flex items-center gap-2 cursor-pointer group"
+                title="Restart Test"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Next Test</span>
+                <RotateCcw className="w-4 h-4 group-hover:rotate-180 transition-transform duration-300" />
+                <span>Restart Test</span>
+                <kbd className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-black/20 text-white/90 text-[10px] font-mono ml-1">
+                  Tab + Enter
+                </kbd>
               </button>
 
               <button
-                onClick={resetTest}
-                className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-5 py-2.5 rounded-xl flex items-center gap-1.5 transition cursor-pointer"
+                type="button"
+                onClick={handleBack}
+                className="bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-bold text-sm px-5 py-3 rounded-xl shadow-2xs hover:shadow-xs transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
+                title="Back to Previous Page"
               >
-                <RotateCcw className="w-3.5 h-3.5 text-amber-600" />
-                <span>Repeat Test</span>
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back</span>
               </button>
 
               <button
-                onClick={() => {
-                  navigator.clipboard.writeText(
-                    `I scored ${netWpm} WPM with ${accuracy}% accuracy on Education Masters typing benchmark!`
-                  );
-                  showToast({
-                    type: 'success',
-                    title: 'Copied!',
-                    message: 'Typing benchmark score copied to clipboard.',
-                  });
-                }}
-                className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-5 py-2.5 rounded-xl flex items-center gap-1.5 transition cursor-pointer"
+                type="button"
+                onClick={handleCaptureAndShare}
+                className="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-bold text-sm px-6 py-3 rounded-xl shadow-md hover:shadow-lg transition-all active:scale-95 flex items-center gap-2 cursor-pointer group"
+                title="Take Scorecard Shot & Share"
               >
-                <Share2 className="w-3.5 h-3.5 text-slate-500" />
-                <span>Share Result</span>
+                <Camera className="w-4 h-4 group-hover:scale-110 transition-transform duration-200" />
+                <span>Share Shot 📸</span>
               </button>
             </div>
           </div>
@@ -1257,6 +2069,104 @@ export default function TypingTestPage() {
       {/* Navigation Modals */}
       <TypingTestModal isOpen={isTypingModalOpen} onClose={() => setIsTypingModalOpen(false)} />
       <MockTestModal isOpen={isMockModalOpen} onClose={() => setIsMockModalOpen(false)} />
+
+      {/* Visual Camera Shutter Flash Effect */}
+      {isShutterFlashing && (
+        <div className="fixed inset-0 z-[10000] bg-white/80 pointer-events-none transition-opacity duration-200" />
+      )}
+
+      {/* 4. Scorecard Shot Share Modal */}
+      {isShareModalOpen && capturedShot && (
+        <div
+          className="fixed inset-0 z-[9999] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200"
+          onClick={() => setIsShareModalOpen(false)}
+        >
+          <div
+            className="relative w-full max-w-2xl bg-slate-900 border border-slate-700/80 rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col space-y-4 max-h-[90vh] overflow-y-auto animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-500">
+                  <Camera className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-bold text-white tracking-tight">
+                    Scorecard Shot Ready 📸
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    High-resolution score certificate snapshot
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsShareModalOpen(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                title="Close Modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Captured Shot Preview */}
+            <div className="relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 shadow-inner group">
+              <img
+                src={capturedShot.dataUrl}
+                alt="Typing Test Scorecard Shot"
+                className="w-full h-auto object-contain rounded-xl"
+              />
+              <div className="absolute top-2 right-2 bg-black/60 backdrop-blur-xs text-[10px] text-amber-400 font-bold px-2 py-0.5 rounded-full border border-amber-500/30">
+                HD 1200×675
+              </div>
+            </div>
+
+            {/* Action Buttons Row */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+              {/* Download Shot */}
+              <button
+                type="button"
+                onClick={handleDownloadShot}
+                className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs shadow-md transition active:scale-95 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Download</span>
+              </button>
+
+              {/* Copy Image */}
+              <button
+                type="button"
+                onClick={handleCopyShotImage}
+                className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs border border-slate-700 transition active:scale-95 cursor-pointer"
+              >
+                {isImageCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                <span>{isImageCopied ? 'Copied!' : 'Copy Image'}</span>
+              </button>
+
+              {/* Share on WhatsApp */}
+              <button
+                type="button"
+                onClick={handleShareWhatsApp}
+                className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md transition active:scale-95 cursor-pointer"
+              >
+                <WhatsAppIcon size={15} />
+                <span>WhatsApp</span>
+              </button>
+
+              {/* Copy Text / Native Share */}
+              <button
+                type="button"
+                onClick={handleNativeOrTextShare}
+                className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-md transition active:scale-95 cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>Share</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

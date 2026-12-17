@@ -14,6 +14,7 @@ import {
   Compass,
   CheckCircle2,
   Filter,
+  ArrowUpDown,
 } from 'lucide-react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
@@ -46,17 +47,42 @@ export default function MockTestsClient({
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedSubject, setSelectedSubject] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState('tests-desc');
   const [loading, setLoading] = useState(false);
 
-  // Client-side refresh on mount to ensure fresh data
+  // Keep client state in sync if initial server props update (e.g. client-side router navigation)
   useEffect(() => {
+    if (Array.isArray(initialExams) && initialExams.length > 0) {
+      setExamsList(initialExams);
+    }
+  }, [initialExams]);
+
+  useEffect(() => {
+    if (Array.isArray(initialSeries) && initialSeries.length > 0) {
+      setSeriesList(initialSeries);
+    }
+  }, [initialSeries]);
+
+  useEffect(() => {
+    if (Array.isArray(initialSubjects) && initialSubjects.length > 0) {
+      setSubjectsList(initialSubjects);
+    }
+  }, [initialSubjects]);
+
+  // Client-side fallback fetch ONLY if server-rendered initialExams was empty
+  useEffect(() => {
+    if (Array.isArray(initialExams) && initialExams.length > 0) {
+      return; // Data was already freshly provided by SSR (force-dynamic, no-store)
+    }
+
     let isMounted = true;
     async function refreshDirectories() {
       try {
+        const headers = { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' };
         const [eRes, sRes, subRes] = await Promise.all([
-          fetch('/apis/v1/exams?all=true&status=published'),
-          fetch('/apis/v1/mock-test-series?status=published&limit=100'),
-          fetch('/apis/v1/subjects?limit=100'),
+          fetch('/apis/v1/exams?all=true&status=published&has_mock_tests=true&bypass_cache=1', { headers, cache: 'no-store' }),
+          fetch('/apis/v1/mock-test-series?status=published&limit=100&bypass_cache=1', { headers, cache: 'no-store' }),
+          fetch('/apis/v1/subjects?limit=100&bypass_cache=1', { headers, cache: 'no-store' }),
         ]);
 
         const [eData, sData, subData] = await Promise.all([
@@ -66,9 +92,9 @@ export default function MockTestsClient({
         ]);
 
         if (isMounted) {
-          if (eData.success && Array.isArray(eData.data)) setExamsList(eData.data);
-          if (sData.success && Array.isArray(sData.data)) setSeriesList(sData.data);
-          if (subData.success && Array.isArray(subData.data)) setSubjectsList(subData.data);
+          if (eData.success && Array.isArray(eData.data) && eData.data.length > 0) setExamsList(eData.data);
+          if (sData.success && Array.isArray(sData.data) && sData.data.length > 0) setSeriesList(sData.data);
+          if (subData.success && Array.isArray(subData.data) && subData.data.length > 0) setSubjectsList(subData.data);
         }
       } catch (err) {
         console.error('Error refreshing client directories:', err);
@@ -79,16 +105,31 @@ export default function MockTestsClient({
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [initialExams]);
 
-  // Compute dynamic category counts based on current exams list
+  // Only include exam directories that actually contain published mock tests
+  const examsWithMockTests = useMemo(() => {
+    return (examsList || []).filter((exam) => {
+      const testsCount = Number(
+        exam.total_tests ||
+        (exam.tests ? exam.tests.length : 0) ||
+        (Array.isArray(exam.child_series)
+          ? exam.child_series.reduce((acc, s) => acc + (s.total_tests || 0), 0)
+          : 0) ||
+        0
+      );
+      return testsCount > 0;
+    });
+  }, [examsList]);
+
+  // Compute dynamic category counts based on current exams list with mock tests
   const categoriesWithCounts = useMemo(() => {
     return BASE_CATEGORIES.map((cat) => {
       if (cat.id === 'all') {
-        return { ...cat, count: examsList.length };
+        return { ...cat, count: examsWithMockTests.length };
       }
       const kw = cat.keyword.toLowerCase();
-      const count = examsList.filter((e) => {
+      const count = examsWithMockTests.filter((e) => {
         const text = `${e.name || ''} ${e.slug || ''} ${e.category_name || ''} ${e.description || ''}`.toLowerCase();
         if (cat.id === 'banking') {
           return text.includes('bank') || text.includes('sbi') || text.includes('ibps') || text.includes('rbi') || text.includes('lic');
@@ -119,14 +160,14 @@ export default function MockTestsClient({
 
       return { ...cat, count };
     });
-  }, [examsList]);
+  }, [examsWithMockTests]);
 
-  // Compute dynamic subject counts based on current exams
+  // Compute dynamic subject counts based on current exams with mock tests
   const subjectsWithCounts = useMemo(() => {
     return subjectsList.slice(0, 15).map((sub) => {
       const subSlug = (sub.slug || '').toLowerCase();
       const subName = (sub.name || '').toLowerCase();
-      const count = examsList.filter((e) => {
+      const count = examsWithMockTests.filter((e) => {
         if (Array.isArray(e.subjects) && e.subjects.length > 0) {
           return e.subjects.some((s) => s.slug === sub.slug || s._id === sub._id);
         }
@@ -141,21 +182,23 @@ export default function MockTestsClient({
         count,
       };
     });
-  }, [subjectsList, examsList]);
+  }, [subjectsList, examsWithMockTests]);
 
   // Dynamic attempts taken and tests across all directories
   const totalDirectoryAttempts = useMemo(() => {
-    return examsList.reduce((acc, e) => acc + (e.total_attempts || e.total_users || 0), 0);
-  }, [examsList]);
+    return examsWithMockTests.reduce((acc, e) => acc + (e.total_attempts || e.total_users || 0), 0);
+  }, [examsWithMockTests]);
 
   const totalDirectoryTests = useMemo(() => {
-    return examsList.reduce((acc, e) => acc + (e.total_tests || 0), 0);
-  }, [examsList]);
+    return examsWithMockTests.reduce((acc, e) => acc + (e.total_tests || 0), 0);
+  }, [examsWithMockTests]);
 
   // Filter exams based on category, subject, and search query
   const filteredExams = useMemo(() => {
-    return examsList.filter((exam) => {
-      const text = `${exam.name || ''} ${exam.slug || ''} ${exam.category_name || ''} ${exam.description || ''} ${exam.badge || ''}`.toLowerCase();
+    const list = examsWithMockTests.filter((exam) => {
+      const childSeriesTitles = (exam.child_series || []).map((s) => s.title || '').join(' ');
+      const highlightsText = (exam.highlights || []).join(' ');
+      const text = `${exam.name || ''} ${exam.slug || ''} ${exam.category_name || ''} ${exam.description || ''} ${exam.badge || ''} ${childSeriesTitles} ${highlightsText}`.toLowerCase();
 
       // Search Query
       if (searchQuery.trim()) {
@@ -210,7 +253,43 @@ export default function MockTestsClient({
 
       return true;
     });
-  }, [examsList, selectedCategory, selectedSubject, searchQuery, subjectsList]);
+
+    // Sort exams based on count of stored mock tests
+    return [...list].sort((a, b) => {
+      const testsA = Number(a.total_tests || (a.tests ? a.tests.length : 0) || 0);
+      const testsB = Number(b.total_tests || (b.tests ? b.tests.length : 0) || 0);
+
+      if (sortBy === 'tests-desc') {
+        // Decreasing order (Highest stored mock tests first)
+        if (testsB !== testsA) return testsB - testsA;
+        const attA = a.total_attempts || a.total_users || 0;
+        const attB = b.total_attempts || b.total_users || 0;
+        if (attB !== attA) return attB - attA;
+        return (a.name || '').localeCompare(b.name || '');
+      }
+
+      if (sortBy === 'tests-asc') {
+        // Increasing order (Lowest stored mock tests first)
+        if (testsA !== testsB) return testsA - testsB;
+        return (a.name || '').localeCompare(b.name || '');
+      }
+
+      if (sortBy === 'popular') {
+        const attA = a.total_attempts || a.total_users || 0;
+        const attB = b.total_attempts || b.total_users || 0;
+        if (attB !== attA) return attB - attA;
+        return testsB - testsA;
+      }
+
+      if (sortBy === 'name') {
+        return (a.name || '').localeCompare(b.name || '');
+      }
+
+      // Default fallback: tests-desc
+      if (testsB !== testsA) return testsB - testsA;
+      return (a.order || 0) - (b.order || 0);
+    });
+  }, [examsWithMockTests, selectedCategory, selectedSubject, searchQuery, subjectsList, sortBy]);
 
   const handleResetFilters = () => {
     setSelectedCategory('all');
@@ -245,7 +324,7 @@ export default function MockTestsClient({
                 Mock Tests Directory
               </h1>
               <span className="text-[10px] min-[360px]:text-xs font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200 shrink-0">
-                {examsList.length} Exam Directories
+                {examsWithMockTests.length} Exam Directories
               </span>
             </div>
             <p className="text-[11px] sm:text-sm text-slate-500 mt-0.5 sm:mt-1">
@@ -345,6 +424,30 @@ export default function MockTestsClient({
                 </button>
               </div>
             )}
+
+            {/* Sort Controls & Count Bar */}
+            <div className="flex flex-col min-[440px]:flex-row min-[440px]:items-center justify-between gap-2 pt-1 pb-1 px-0.5">
+              <span className="text-xs text-slate-500 font-medium">
+                Showing <strong className="text-slate-900 font-bold">{filteredExams.length}</strong> exam directories
+              </span>
+
+              <div className="flex items-center gap-1.5 self-end min-[440px]:self-auto">
+                <span className="text-xs text-slate-500 font-medium flex items-center gap-1 shrink-0">
+                  <ArrowUpDown size={12} className="text-slate-400" />
+                  <span>Sort by:</span>
+                </span>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  className="px-2.5 py-1 bg-white border border-slate-300 hover:border-sky-500 focus:border-sky-500 focus:outline-none rounded-lg text-xs font-semibold text-slate-700 cursor-pointer shadow-2xs transition"
+                >
+                  <option value="tests-desc">Mock Tests: High to Low (Decreasing)</option>
+                  <option value="tests-asc">Mock Tests: Low to High (Increasing)</option>
+                  <option value="popular">Most Popular (Attempts)</option>
+                  <option value="name">Alphabetical (A - Z)</option>
+                </select>
+              </div>
+            </div>
 
             {/* ================= DIRECTORY CARDS GRID ================= */}
             {filteredExams.length === 0 ? (

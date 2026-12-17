@@ -14,11 +14,11 @@ const router = express.Router();
 const ADMIT_CARD_CACHE_PATTERNS = ['admit-card*', 'search*'];
 
 router.route('/')
-  .get(cacheResponse(300), getAdmitCards)
+  .get(optionalAuth, cacheResponse(300), getAdmitCards)
   .post(optionalAuth, invalidateCache(...ADMIT_CARD_CACHE_PATTERNS), createAdmitCard);
 
 router.route('/:slug')
-  .get(cacheResponse(300), getAdmitCardBySlug);
+  .get(optionalAuth, cacheResponse(300), getAdmitCardBySlug);
 
 router.route('/:id')
   .put(optionalAuth, invalidateCache(...ADMIT_CARD_CACHE_PATTERNS), updateAdmitCard)

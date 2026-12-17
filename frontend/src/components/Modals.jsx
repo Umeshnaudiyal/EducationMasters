@@ -631,7 +631,17 @@ export function LoginModal({ isOpen, onClose }) {
         {/* Modal Footer Copyright */}
         <div className="text-center pt-8 text-[10px] sm:text-xs text-slate-400 space-y-0.5 z-10">
           <p>©{new Date().getFullYear()} Education Masters</p>
-          <p className="font-semibold text-slate-300">DigitArtTech</p>
+          <p className="font-semibold text-slate-300">
+            Design and Developed by{' '}
+            <a
+              href="https://adxventure.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-white transition-colors"
+            >
+              AdxVenture
+            </a>
+          </p>
         </div>
 
       </div>

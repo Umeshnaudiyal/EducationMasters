@@ -1,4 +1,4 @@
-import { Blog, Job, Category, User, State } from '../models/index.js';
+import { Blog, Job, Category, Syllabus, User, State } from '../models/index.js';
 import { cleanHtmlContent } from '../utils/cleanHtml.js';
 import ApiError from '../utils/apiError.js';
 import { validateUniqueSlug, slugify } from '../utils/slug.js';
@@ -8,6 +8,48 @@ import {
   resolveStateId,
   sanitizeObjectId,
 } from '../utils/resolveReferences.js';
+import {
+  applyListStatusFilter,
+  canViewDoc,
+  getPublishedStatusFilter,
+} from '../utils/publishFilter.js';
+import { buildStateEntityFilter } from '../utils/stateFilter.js';
+
+const AUTHOR_SELECT =
+  'name nicename email image bio website twitter facebook instagram linkedin youtube phone role';
+
+const getDocTimestamp = (doc) => {
+  for (const value of [doc?.createdAt, doc?.created_at, doc?.updatedAt]) {
+    if (!value) continue;
+    const ts = new Date(value).getTime();
+    if (!Number.isNaN(ts)) return ts;
+  }
+  return 0;
+};
+
+const getBlogStatusCounts = async (baseCountQuery) => {
+  const [all, draft, published, pending, trash] = await Promise.all([
+    Blog.countDocuments({ ...baseCountQuery, status: { $ne: 'trash' } }),
+    Blog.countDocuments({ ...baseCountQuery, status: 'draft' }),
+    Blog.countDocuments({ ...baseCountQuery, status: { $in: ['publish', 'published', 'active'] } }),
+    Blog.countDocuments({ ...baseCountQuery, status: { $in: ['pending', 'pending_review'] } }),
+    Blog.countDocuments({ ...baseCountQuery, status: 'trash' }),
+  ]);
+  return { all, draft, published, pending, trash };
+};
+
+const fetchBlogsWithRelations = (filterQuery, { skip, limit } = {}) => {
+  let cursor = Blog.find(filterQuery)
+    .populate('author', AUTHOR_SELECT)
+    .populate('categories', 'name slug')
+    .populate('tags', 'name slug')
+    .populate('state', 'name slug sql_id')
+    .populate('featured_media')
+    .sort({ createdAt: -1, created_at: -1, _id: -1 });
+  if (typeof skip === 'number') cursor = cursor.skip(skip);
+  if (typeof limit === 'number') cursor = cursor.limit(limit);
+  return cursor.lean();
+};
 
 const formatBlogState = async (blog) => {
   if (!blog) return blog;
@@ -63,23 +105,19 @@ export const getBlogs = async (req, res, next) => {
       }
     }
 
-    // Filter status handling: Exclude trash from 'all', only show trash when explicitly requested
-    if (req.query.status && req.query.status !== 'all') {
-      const s = req.query.status.toLowerCase().trim();
-      if (s === 'published' || s === 'publish') {
-        query.status = { $in: ['publish', 'published', 'active'] };
-      } else if (s === 'draft' || s === 'drafts') {
-        query.status = 'draft';
-      } else if (s === 'trash' || s === 'trashed') {
-        query.status = 'trash';
-      } else if (s === 'pending' || s === 'pending_review') {
-        query.status = { $in: ['pending', 'pending_review'] };
-      } else {
-        query.status = s;
+    // Filter status handling: Public callers strictly receive published blogs; staff can access non-published tabs
+    const { isPublishedOnly } = applyListStatusFilter(req, query);
+
+    // Optional state filtering (used by /state/[slug]/articles)
+    let stateEntityFilter = null;
+    if (req.query.state && String(req.query.state).toLowerCase() !== 'all') {
+      stateEntityFilter = await buildStateEntityFilter(req.query.state, {
+        deptFields: [],
+        extraTextFields: ['title'],
+      });
+      if (stateEntityFilter) {
+        query.$and = query.$and ? [...query.$and, stateEntityFilter] : [stateEntityFilter];
       }
-    } else {
-      // Default: exclude trashed blogs from 'all' query
-      query.status = { $ne: 'trash' };
     }
 
     const targetFilter = (category || type || '').toLowerCase().trim();
@@ -107,7 +145,8 @@ export const getBlogs = async (req, res, next) => {
           { 'admitCardNotification.down_url': { $type: 'string', $ne: '' } },
           { 'dates.admit_date': { $type: 'string', $ne: '' } },
           { title: titleRegex }
-        ]
+        ],
+        ...(stateEntityFilter ? { $and: [stateEntityFilter] } : {}),
       };
 
       const blogQuery = {
@@ -115,7 +154,8 @@ export const getBlogs = async (req, res, next) => {
         $or: [
           { categories: { $in: catIds } },
           { title: titleRegex }
-        ]
+        ],
+        ...(stateEntityFilter ? { $and: [stateEntityFilter] } : {}),
       };
 
       const [jobs, blogs] = await Promise.all([
@@ -157,47 +197,159 @@ export const getBlogs = async (req, res, next) => {
     if (targetFilter) {
       // General article/articles/education filter should list all published articles in chronological order
       if (!['article', 'articles', 'education', 'educational-resources', 'all'].includes(targetFilter)) {
-        const CATEGORY_MAP = {
-          'current-affair': 'current|affair|samayik',
-          'current-affairs': 'current|affair|samayik',
-          'syllabus': 'syllabus|exam pattern|pathyakram',
-          'gk': 'gk|general knowledge|samanya gyan',
-          'general-knowledge': 'gk|general knowledge|samanya gyan',
-          'defence': 'defence|army|navy|air force|nda|cds|agniveer',
-          'biography': 'biography|jeewan parichay|katha|story',
-          'railway': 'railway|rrb|rrc',
-          'bank': 'bank|sbi|ibps|rbi',
-          'ssc': 'ssc|cgl|chsl|cpo|mts|gd',
-          'upsc': 'upsc|ias|ips|civil services',
-          'funzone': 'fact|interesting|paheliyan|funzone',
-          'tips': 'tip|guide|strategy|preparation|exam tips',
-          'exam-tips': 'tip|guide|strategy|preparation|exam tips',
-        };
+        const cleanCat = targetFilter.replace(/-/g, ' ');
+        const safeCat = cleanCat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const isCatObjectId = /^[0-9a-fA-F]{24}$/.test(targetFilter);
 
-        const regexPattern = CATEGORY_MAP[targetFilter] || targetFilter.replace(/-/g, ' ');
-        query.title = { $regex: regexPattern, $options: 'i' };
+        const matchingCats = await Category.find({
+          $or: [
+            ...(isCatObjectId ? [{ _id: targetFilter }] : []),
+            { slug: targetFilter },
+            { name: new RegExp(`^${safeCat}$`, 'i') },
+          ],
+        })
+          .select('_id sql_id')
+          .lean();
+
+        if (matchingCats.length > 0) {
+          const catIds = matchingCats.map((c) => c._id);
+          const catSqlIds = matchingCats.map((c) => c.sql_id).filter(Boolean);
+          const categoryCondition = {
+            $or: [
+              { categories: { $in: catIds } },
+              ...(catSqlIds.length > 0 ? [{ category_ids: { $in: catSqlIds } }] : []),
+            ],
+          };
+          query.$and = query.$and ? [...query.$and, categoryCondition] : [categoryCondition];
+        } else {
+          const CATEGORY_MAP = {
+            'current-affair': 'current|affair|samayik',
+            'current-affairs': 'current|affair|samayik',
+            'syllabus': 'syllabus|exam pattern|pathyakram',
+            'gk': 'gk|general knowledge|samanya gyan',
+            'general-knowledge': 'gk|general knowledge|samanya gyan',
+            'defence': 'defence|army|navy|air force|nda|cds|agniveer',
+            'biography': 'biography|jeewan parichay|katha|story',
+            'railway': 'railway|rrb|rrc',
+            'bank': 'bank|sbi|ibps|rbi',
+            'ssc': 'ssc|cgl|chsl|cpo|mts|gd',
+            'upsc': 'upsc|ias|ips|civil services',
+            'funzone': 'fact|interesting|paheliyan|funzone',
+            'tips': 'tip|guide|strategy|preparation|exam tips',
+            'exam-tips': 'tip|guide|strategy|preparation|exam tips',
+          };
+
+          const regexPattern = CATEGORY_MAP[targetFilter] || safeCat;
+          const titleCondition = { title: { $regex: regexPattern, $options: 'i' } };
+          query.$and = query.$and ? [...query.$and, titleCondition] : [titleCondition];
+        }
       }
     }
 
     const baseCountQuery = authorFilter ? { $and: [authorFilter] } : {};
 
-    const [blogs, total, allCount, draftCount, publishedCount, pendingCount, trashCount] = await Promise.all([
-      Blog.find(query)
-        .populate('author', 'name nicename email image bio website twitter facebook instagram linkedin youtube phone role')
-        .populate('categories', 'name slug')
-        .populate('tags', 'name slug')
-        .populate('state', 'name slug sql_id')
-        .populate('featured_media')
-        .sort({ created_at: -1, sql_id: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
+    // Combine dedicated Syllabus documents with Syllabus-category Blogs for public syllabus listings
+    if (targetFilter === 'syllabus' && isPublishedOnly) {
+      const syllabusQuery = {
+        title: { $exists: true, $ne: '' },
+        status: getPublishedStatusFilter(),
+      };
+
+      if (search) {
+        const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        syllabusQuery.$and = [
+          ...(syllabusQuery.$and || []),
+          {
+            $or: [
+              { title: { $regex: safeSearch, $options: 'i' } },
+              { post: { $regex: safeSearch, $options: 'i' } },
+              { exam_name: { $regex: safeSearch, $options: 'i' } },
+              { dept: { $regex: safeSearch, $options: 'i' } },
+              { conducting_authority: { $regex: safeSearch, $options: 'i' } },
+            ],
+          },
+        ];
+      }
+
+      if (authorFilter) {
+        syllabusQuery.$and = syllabusQuery.$and
+          ? [...syllabusQuery.$and, authorFilter]
+          : [authorFilter];
+      }
+
+      if (req.query.state && String(req.query.state).toLowerCase() !== 'all') {
+        const syllabusStateFilter = await buildStateEntityFilter(req.query.state, {
+          deptFields: ['dept', 'conducting_authority'],
+          extraTextFields: ['title', 'exam_name'],
+        });
+        if (syllabusStateFilter) {
+          syllabusQuery.$and = syllabusQuery.$and
+            ? [...syllabusQuery.$and, syllabusStateFilter]
+            : [syllabusStateFilter];
+        }
+      }
+
+      const [blogs, syllabi, statusCounts] = await Promise.all([
+        fetchBlogsWithRelations(query),
+        Syllabus.find(syllabusQuery)
+          .populate('author', AUTHOR_SELECT)
+          .populate('state', 'name slug sql_id')
+          .populate('department', 'name slug')
+          .populate('featured_media')
+          .sort({ createdAt: -1, created_at: -1, _id: -1 })
+          .lean(),
+        getBlogStatusCounts(baseCountQuery),
+      ]);
+
+      const [formattedBlogs, formattedRawSyllabi] = await Promise.all([
+        formatBlogStates(blogs),
+        formatBlogStates(syllabi),
+      ]);
+
+      const formattedSyllabi = formattedRawSyllabi.map((s) => ({
+        ...s,
+        itemType: 'syllabus',
+        href: `/syllabus/${s.slug || s._id}`,
+        categories:
+          Array.isArray(s.categories) && s.categories.length > 0
+            ? s.categories
+            : [{ name: 'Syllabus', slug: 'syllabus' }],
+        dept: s.dept || s.department?.name || s.conducting_authority || '',
+        description: s.description || s.exam_pattern || s.detailed_syllabus || '',
+      }));
+
+      const syllabusSlugs = new Set(
+        formattedSyllabi
+          .map((s) => (s.slug ? String(s.slug).toLowerCase().trim() : ''))
+          .filter(Boolean)
+      );
+      const uniqueBlogs = formattedBlogs.filter(
+        (b) => !b.slug || !syllabusSlugs.has(String(b.slug).toLowerCase().trim())
+      );
+
+      const combined = [...formattedSyllabi, ...uniqueBlogs].sort((a, b) => {
+        const diff = getDocTimestamp(b) - getDocTimestamp(a);
+        if (diff !== 0) return diff;
+        return String(b._id || '').localeCompare(String(a._id || ''));
+      });
+
+      const paginated = combined.slice(skip, skip + limit);
+
+      return res.status(200).json({
+        success: true,
+        count: paginated.length,
+        total: combined.length,
+        page,
+        pages: Math.ceil(combined.length / limit) || 1,
+        statusCounts,
+        data: paginated,
+      });
+    }
+
+    const [blogs, total, statusCounts] = await Promise.all([
+      fetchBlogsWithRelations(query, { skip, limit }),
       Blog.countDocuments(query),
-      Blog.countDocuments({ ...baseCountQuery, status: { $ne: 'trash' } }),
-      Blog.countDocuments({ ...baseCountQuery, status: 'draft' }),
-      Blog.countDocuments({ ...baseCountQuery, status: { $in: ['publish', 'published', 'active'] } }),
-      Blog.countDocuments({ ...baseCountQuery, status: { $in: ['pending', 'pending_review'] } }),
-      Blog.countDocuments({ ...baseCountQuery, status: 'trash' }),
+      getBlogStatusCounts(baseCountQuery),
     ]);
 
     const formattedBlogs = await formatBlogStates(blogs);
@@ -208,13 +360,7 @@ export const getBlogs = async (req, res, next) => {
       total,
       page,
       pages: Math.ceil(total / limit),
-      statusCounts: {
-        all: allCount,
-        draft: draftCount,
-        published: publishedCount,
-        pending: pendingCount,
-        trash: trashCount,
-      },
+      statusCounts,
       data: formattedBlogs,
     });
   } catch (error) {
@@ -233,7 +379,7 @@ export const getBlogBySlug = async (req, res, next) => {
       .populate('featured_media', 'path file alt caption')
       .lean();
 
-    if (!blog) {
+    if (!blog || !canViewDoc(req, blog)) {
       return res.status(404).json({ success: false, message: 'Blog post not found' });
     }
 
@@ -297,6 +443,27 @@ export const createBlog = async (req, res, next) => {
       req.body.content = cleanHtmlContent(req.body.content);
     }
 
+    if (req.body.faqs !== undefined) {
+      let parsedFaqs = req.body.faqs;
+      if (typeof parsedFaqs === 'string') {
+        try {
+          parsedFaqs = JSON.parse(parsedFaqs);
+        } catch (e) {
+          parsedFaqs = [];
+        }
+      }
+      if (Array.isArray(parsedFaqs)) {
+        req.body.faqs = parsedFaqs
+          .filter((f) => f && typeof f === 'object' && (f.question || f.answer))
+          .map((f) => ({
+            question: String(f.question || '').trim(),
+            answer: String(f.answer || '').trim(),
+          }));
+      } else {
+        req.body.faqs = [];
+      }
+    }
+
     // Resolve ObjectId references
     if (req.body.categories !== undefined) {
       req.body.categories = await resolveCategoryIds(req.body.categories);
@@ -344,6 +511,11 @@ export const createBlog = async (req, res, next) => {
         req.body.user_id = req.user.sql_id || undefined;
       }
     }
+
+    const now = new Date();
+    const dateStr = now.toISOString().replace('T', ' ').slice(0, 19);
+    if (!req.body.created_at) req.body.created_at = dateStr;
+    req.body.updated_at = dateStr;
 
     const blog = await Blog.create(req.body);
     const populatedBlog = await formatBlogState(await Blog.findById(blog._id).populate('state', 'name slug sql_id').lean());
@@ -438,6 +610,27 @@ export const updateBlog = async (req, res, next) => {
       req.body.content = cleanHtmlContent(req.body.content);
     }
 
+    if (req.body.faqs !== undefined) {
+      let parsedFaqs = req.body.faqs;
+      if (typeof parsedFaqs === 'string') {
+        try {
+          parsedFaqs = JSON.parse(parsedFaqs);
+        } catch (e) {
+          parsedFaqs = [];
+        }
+      }
+      if (Array.isArray(parsedFaqs)) {
+        req.body.faqs = parsedFaqs
+          .filter((f) => f && typeof f === 'object' && (f.question || f.answer))
+          .map((f) => ({
+            question: String(f.question || '').trim(),
+            answer: String(f.answer || '').trim(),
+          }));
+      } else {
+        req.body.faqs = [];
+      }
+    }
+
     // Resolve ObjectId references
     if (req.body.categories !== undefined) {
       req.body.categories = await resolveCategoryIds(req.body.categories);
@@ -459,6 +652,8 @@ export const updateBlog = async (req, res, next) => {
     if (req.body.featured_media !== undefined) {
       req.body.featured_media = sanitizeObjectId(req.body.featured_media);
     }
+
+    req.body.updated_at = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
     const blog = await Blog.findByIdAndUpdate(
       existingBlog._id,

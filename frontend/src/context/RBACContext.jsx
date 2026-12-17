@@ -2,6 +2,8 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useSession } from 'next-auth/react';
+import { BACKEND_URL } from '@/utils/api';
+import { getAuthToken } from '@/utils/auth';
 
 export const DEFAULT_ROLE_PERMISSIONS = {
   superadmin: ['*'],
@@ -166,7 +168,8 @@ export const getRequiredPermissionForPath = (pathname) => {
   }
   if (
     cleanPath === '/edu-admin/institutes/courses' ||
-    cleanPath === '/edu-admin/institutes/facilities'
+    cleanPath === '/edu-admin/institutes/facilities' ||
+    cleanPath.startsWith('/edu-admin/cities')
   ) {
     return 'edit_institutes';
   }
@@ -193,9 +196,20 @@ export const getRequiredPermissionForPath = (pathname) => {
     return 'view_mcqs';
   }
 
-  // MCQs Taxonomy (Exams, States, Subjects, Topics)
+  // Dedicated Exam Pages Hub CMS
+  if (cleanPath.startsWith('/edu-admin/exam-pages') || cleanPath.startsWith('/edu-admin/course-pages')) {
+    return 'manage_categories';
+  }
+
+  // Dedicated Tools & Calculators Master CMS
+  if (cleanPath.startsWith('/edu-admin/tools')) {
+    return 'manage_categories';
+  }
+
+  // MCQs Taxonomy (Exams, States, Subjects, Topics, Page SEO)
   if (
     cleanPath.startsWith('/edu-admin/exams') ||
+    cleanPath.startsWith('/edu-admin/mcq-pages-seo') ||
     cleanPath.startsWith('/edu-admin/states') ||
     cleanPath.startsWith('/edu-admin/state') ||
     cleanPath.startsWith('/edu-admin/subjects') ||
@@ -226,7 +240,10 @@ export const getRequiredPermissionForPath = (pathname) => {
     return 'view_subscribers';
   }
 
-  // WhatsApp & Settings
+  // WhatsApp, Ads & Settings
+  if (cleanPath.startsWith('/edu-admin/ads') || cleanPath.startsWith('/edu-admin/adverts')) {
+    return 'manage_settings';
+  }
   if (cleanPath.startsWith('/edu-admin/whatsapp')) {
     return 'manage_settings';
   }
@@ -265,14 +282,12 @@ export function RBACProvider({ children }) {
   const refreshRoleMatrix = useCallback(async () => {
     try {
       setIsLoadingMatrix(true);
-      const token =
-        session?.user?.accessToken ||
-        (typeof window !== 'undefined' ? localStorage.getItem('token') : null);
+      const token = getAuthToken(session);
 
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const res = await fetch('/apis/v1/users/roles/matrix', {
+      const res = await fetch(`${BACKEND_URL}/apis/v1/users/roles/matrix`, {
         method: 'GET',
         headers,
       });
@@ -291,7 +306,7 @@ export function RBACProvider({ children }) {
     } finally {
       setIsLoadingMatrix(false);
     }
-  }, [session?.user?.accessToken]);
+  }, [session]);
 
   useEffect(() => {
     if (session?.user) {
@@ -355,14 +370,12 @@ export function RBACProvider({ children }) {
   // Save updated role matrix to API and local state
   const saveRoleMatrix = useCallback(
     async (newMatrix) => {
-      const token =
-        session?.user?.accessToken ||
-        (typeof window !== 'undefined' ? localStorage.getItem('token') : null);
+      const token = getAuthToken(session);
 
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const res = await fetch('/apis/v1/users/roles/matrix', {
+      const res = await fetch(`${BACKEND_URL}/apis/v1/users/roles/matrix`, {
         method: 'PUT',
         headers,
         body: JSON.stringify({ permissions: newMatrix }),

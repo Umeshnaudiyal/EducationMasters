@@ -40,29 +40,8 @@ export function AuthModalProvider({ children }) {
     } catch (e) {}
   }, [modalOptions]);
 
-  // Professional Auto-trigger popup on homepage / public pages after 3.5 seconds
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    // Do not auto-trigger if user is already logged in or on admin/login page
-    const isAdminPath = pathname?.startsWith('/edu-admin') || pathname === '/edu-login';
-    const isAlreadyClosed = sessionStorage.getItem('em_auth_popup_closed') === 'true';
-
-    if (!session?.user && status === 'unauthenticated' && !isAdminPath && !isAlreadyClosed) {
-      autoOpenTimerRef.current = setTimeout(() => {
-        // Double check session
-        if (!session?.user && !sessionStorage.getItem('em_auth_popup_closed')) {
-          openAuthModal({ mode: 'register' });
-        }
-      }, 3500);
-    }
-
-    return () => {
-      if (autoOpenTimerRef.current) {
-        clearTimeout(autoOpenTimerRef.current);
-      }
-    };
-  }, [session, status, pathname, openAuthModal]);
+  // Note: Auto-open registration popup is replaced by the dedicated Subscriber Capture Popup on the homepage.
+  // AuthModal now opens exclusively when triggered by explicit user actions (Login / Register buttons, Bookmark gates, etc.).
 
   return (
     <AuthModalContext.Provider

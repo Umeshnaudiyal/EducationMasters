@@ -165,7 +165,7 @@ export default function AboutSection() {
         <div>
           {/* Section Title & Subtitle */}
           <div className="text-center space-y-1 mb-8 sm:mb-10">
-            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#1a3a5f] tracking-tight">
+            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold text-[#1a3a5f] tracking-tight">
               About Education<span className="text-[#e11d48]">Masters</span>
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 font-medium">

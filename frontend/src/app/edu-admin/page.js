@@ -385,7 +385,7 @@ export default function AdminDashboardPage() {
           type: 'Job',
           typeBadge: 'bg-cyan-50 text-cyan-700 border-cyan-200',
           category: j.dept || j.state?.name || 'Recruitment',
-          date: j.created_at || 'Recent',
+          date: j.createdAt || j.created_at || 'Recent',
           editUrl: `/edu-admin/jobs`,
           liveUrl: `/job/${j.slug}`,
           status: j.status || 'publish',
@@ -401,7 +401,7 @@ export default function AdminDashboardPage() {
           type: 'Article',
           typeBadge: 'bg-pink-50 text-pink-700 border-pink-200',
           category: b.categories?.[0]?.name || 'Editorial',
-          date: b.created_at || 'Recent',
+          date: b.createdAt || b.created_at || 'Recent',
           editUrl: `/edu-admin/blogs`,
           liveUrl: `/${b.slug}`,
           status: b.status || 'publish',
@@ -417,7 +417,7 @@ export default function AdminDashboardPage() {
           type: 'Admit Card',
           typeBadge: 'bg-purple-50 text-purple-700 border-purple-200',
           category: a.exam_date ? `Exam: ${a.exam_date}` : 'Hall Ticket',
-          date: a.created_at || 'Recent',
+          date: a.createdAt || a.created_at || 'Recent',
           editUrl: `/edu-admin/admit-cards`,
           liveUrl: `/admit-card/${a.slug}`,
           status: a.status || 'publish',
@@ -433,7 +433,7 @@ export default function AdminDashboardPage() {
           type: 'Result',
           typeBadge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
           category: r.result_date ? `Declared: ${r.result_date}` : 'Scorecard',
-          date: r.created_at || 'Recent',
+          date: r.createdAt || r.created_at || 'Recent',
           editUrl: `/edu-admin/results`,
           liveUrl: `/result/${r.slug}`,
           status: r.status || 'publish',
@@ -581,7 +581,7 @@ export default function AdminDashboardPage() {
               <h1 className="text-sm sm:text-base md:text-lg font-bold text-slate-900 tracking-tight leading-snug">
                 Welcome back, {session?.user?.name || session?.user?.nicename || 'Administrator'}
               </h1>
-              <span className="px-2 py-0.5 rounded-full text-[9.5px] sm:text-[10px] font-extrabold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200 shrink-0">
+              <span className="px-2 py-0.5 rounded-full text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200 shrink-0">
                 {userRole === 'superadmin' ? 'Super Admin' : userRole === 'admin' ? 'Admin' : 'Staff'}
               </span>
             </div>
@@ -813,7 +813,7 @@ export default function AdminDashboardPage() {
                             setChartTimeframe(tf);
                             setHoveredPointIdx(null);
                           }}
-                          className={`px-2.5 sm:px-3 py-1 rounded-md transition-all duration-200 cursor-pointer uppercase font-extrabold ${
+                          className={`px-2.5 sm:px-3 py-1 rounded-md transition-all duration-200 cursor-pointer uppercase font-bold ${
                             isActive
                               ? 'bg-white text-blue-600 shadow-2xs ring-1 ring-slate-200 scale-[1.03]'
                               : 'text-slate-500 hover:text-slate-900 hover:bg-white/60'
@@ -841,7 +841,7 @@ export default function AdminDashboardPage() {
                   >
                     <div className="font-bold text-slate-200 border-b border-slate-700 pb-1 mb-1 flex items-center justify-between gap-3">
                       <span>{hoveredItem.label}</span>
-                      <span className="text-[10px] text-blue-400 font-extrabold uppercase">
+                      <span className="text-[10px] text-blue-400 font-bold uppercase">
                         {chartTimeframe.toUpperCase()}
                       </span>
                     </div>
@@ -1148,7 +1148,7 @@ export default function AdminDashboardPage() {
                   <span className="text-[10px] text-slate-500 font-medium block truncate group-hover:text-slate-700 transition-colors">
                     {metric.title}
                   </span>
-                  <p className={`text-xs sm:text-sm font-extrabold mt-0.5 tracking-tight ${metric.color || 'text-slate-800'}`}>
+                  <p className={`text-xs sm:text-sm font-bold mt-0.5 tracking-tight ${metric.color || 'text-slate-800'}`}>
                     {metric.value}
                   </p>
                 </div>

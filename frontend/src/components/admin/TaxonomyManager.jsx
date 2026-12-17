@@ -20,22 +20,26 @@ import {
   Eye,
   Info,
   ArrowLeft,
+  ExternalLink,
+  FileText,
 } from 'lucide-react';
 import MediaLibraryModal from './MediaLibraryModal';
 import DeleteConfirmModal from './DeleteConfirmModal';
 import JoditEditorWrapper from './JoditEditorWrapper';
 import { getImageUrl } from '@/utils/image';
 import { getAuthToken } from '@/utils/auth';
+import { BACKEND_URL } from '@/utils/api';
 import { cleanHtmlContent, stripHtmlToPlainText } from '@/utils/cleanHtml';
 import { toast } from '@/context/ToastContext';
 
 function TaxonomyThumbnail({ src, alt, size = 14, className = 'w-9 h-9' }) {
   const [hasError, setHasError] = useState(false);
-  const resolvedUrl = src ? getImageUrl(src, null) : null;
-
-  useEffect(() => {
+  const [prevSrc, setPrevSrc] = useState(src);
+  if (prevSrc !== src) {
+    setPrevSrc(src);
     setHasError(false);
-  }, [src]);
+  }
+  const resolvedUrl = src ? getImageUrl(src, null) : null;
 
   return (
     <div className={`${className} mx-auto rounded border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0 shadow-2xs`}>
@@ -66,6 +70,7 @@ export default function TaxonomyManager({
   hasTopBottomDescription = false,
   hasBannerAndEmblem = false,
   stateDataModalRenderer = null,
+  headerActions = null,
 }) {
   const { data: session } = useSession();
 
@@ -100,8 +105,12 @@ export default function TaxonomyManager({
     description: '',
     top_description: '',
     bottom_description: '',
+    mcq_title: '',
+    mcq_title_hi: '',
+    description_hi: '',
     seo: {
       allow_indexing: true,
+      custom_h1: '',
       meta_title: '',
       meta_keywords: '',
       meta_description: '',
@@ -116,6 +125,46 @@ export default function TaxonomyManager({
   const [isSeoOpen, setIsSeoOpen] = useState(true);
   const [mediaModalOpen, setMediaModalOpen] = useState(false);
   const [mediaModalField, setMediaModalField] = useState('image');
+
+  // Handle media selection (Supports direct editor HTML insertion & standard image fields)
+  const handleMediaSelect = (media) => {
+    if (!media) return;
+    const selectedUrl =
+      media.url ||
+      (media.path && media.name ? `${media.path.replace(/\/$/, '')}/${media.name}` : '') ||
+      media.file ||
+      getImageUrl(media, '');
+    if (!selectedUrl) return;
+
+    if (
+      mediaModalField === 'description_editor' ||
+      mediaModalField === 'description_hi_editor' ||
+      mediaModalField === 'top_description_editor' ||
+      mediaModalField === 'bottom_description_editor'
+    ) {
+      const fieldName = mediaModalField.replace('_editor', '');
+      const altText = media.alt || media.title || media.name || `${singularTitle} image`;
+      const imgHtml = `<p><img src="${selectedUrl}" alt="${altText}" style="max-width:100%; height:auto; border-radius:6px; margin:12px 0;" /></p>`;
+
+      if (typeof window !== 'undefined' && window.tinymce?.activeEditor && !window.tinymce.activeEditor.isDestroyed) {
+        window.tinymce.activeEditor.insertContent(imgHtml);
+        const newHtml = window.tinymce.activeEditor.getContent();
+        handleChange(fieldName, newHtml);
+      } else {
+        const currentVal = formData[fieldName] || '';
+        handleChange(fieldName, currentVal ? `${currentVal}${imgHtml}` : imgHtml);
+      }
+    } else if (mediaModalField === 'description_textarea') {
+      const currentVal = formData.description || '';
+      handleChange('description', currentVal ? `${currentVal}\n${selectedUrl}` : selectedUrl);
+    } else if (mediaModalField === 'description_hi_textarea') {
+      const currentVal = formData.description_hi || '';
+      handleChange('description_hi', currentVal ? `${currentVal}\n${selectedUrl}` : selectedUrl);
+    } else {
+      handleChange(mediaModalField || 'image', selectedUrl);
+    }
+    setMediaModalOpen(false);
+  };
 
   // Delete modal state
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -143,7 +192,7 @@ export default function TaxonomyManager({
       });
 
       const token = getActiveToken();
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}${apiEndpoint}?${query}`, {
+      const res = await fetch(`${BACKEND_URL}${apiEndpoint}?${query}`, {
         cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
@@ -170,6 +219,7 @@ export default function TaxonomyManager({
   }, [apiEndpoint, page, limit, activeSearch, getActiveToken]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchItems();
   }, [fetchItems]);
 
@@ -213,8 +263,12 @@ export default function TaxonomyManager({
       description: '',
       top_description: '',
       bottom_description: '',
+      mcq_title: '',
+      mcq_title_hi: '',
+      description_hi: '',
       seo: {
         allow_indexing: true,
+        custom_h1: '',
         meta_title: '',
         meta_keywords: '',
         meta_description: '',
@@ -243,8 +297,12 @@ export default function TaxonomyManager({
       description: cleanDesc,
       top_description: cleanHtmlContent(item.top_description || ''),
       bottom_description: cleanHtmlContent(item.bottom_description || ''),
+      mcq_title: item.mcq_title || item.seo?.custom_h1 || '',
+      mcq_title_hi: item.mcq_title_hi || item.seo_hi?.custom_h1 || '',
+      description_hi: cleanHtmlContent(item.description_hi || ''),
       seo: {
         allow_indexing: item.seo?.allow_indexing ?? item.allow_indexing ?? true,
+        custom_h1: stripHtmlToPlainText(item.seo?.custom_h1 || item.mcq_title || ''),
         meta_title: stripHtmlToPlainText(rawMetaTitle),
         meta_keywords: stripHtmlToPlainText(rawMetaKeywords),
         meta_description: stripHtmlToPlainText(rawMetaDesc),
@@ -294,8 +352,12 @@ export default function TaxonomyManager({
       bottom_description: cleanHtmlContent(formData.bottom_description || ''),
       banner_image: formData.banner_image || '',
       emblem: formData.emblem || '',
+      mcq_title: stripHtmlToPlainText(formData.mcq_title || formData.seo?.custom_h1 || ''),
+      mcq_title_hi: stripHtmlToPlainText(formData.mcq_title_hi || ''),
+      description_hi: cleanHtmlContent(formData.description_hi || ''),
       seo: {
         allow_indexing: formData.seo?.allow_indexing ?? true,
+        custom_h1: stripHtmlToPlainText(formData.seo?.custom_h1 || formData.mcq_title || ''),
         meta_title: stripHtmlToPlainText(formData.seo?.meta_title || ''),
         meta_keywords: stripHtmlToPlainText(formData.seo?.meta_keywords || ''),
         meta_description: stripHtmlToPlainText(formData.seo?.meta_description || ''),
@@ -311,8 +373,8 @@ export default function TaxonomyManager({
     try {
       setSaving(true);
       const url = editingId
-        ? `${process.env.NEXT_PUBLIC_API_URL || ''}${apiEndpoint}/${editingId}`
-        : `${process.env.NEXT_PUBLIC_API_URL || ''}${apiEndpoint}`;
+        ? `${BACKEND_URL}${apiEndpoint}/${editingId}`
+        : `${BACKEND_URL}${apiEndpoint}`;
 
       const method = editingId ? 'PUT' : 'POST';
       const token = getActiveToken();
@@ -376,7 +438,7 @@ export default function TaxonomyManager({
       setDeleting(true);
       const token = getActiveToken();
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || ''}${apiEndpoint}/${itemToDelete._id}`,
+        `${BACKEND_URL}${apiEndpoint}/${itemToDelete._id}`,
         {
           method: 'DELETE',
           headers: {
@@ -440,7 +502,7 @@ export default function TaxonomyManager({
         setBulkLoading(true);
         const token = getActiveToken();
         const res = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || ''}${apiEndpoint}/bulk-action`,
+          `${BACKEND_URL}${apiEndpoint}/bulk-action`,
           {
             method: 'POST',
             headers: {
@@ -817,12 +879,32 @@ export default function TaxonomyManager({
                 Top Overview Description
               </label>
               <div className="flex-1 min-w-0 max-w-4xl space-y-1.5">
-                <JoditEditorWrapper
-                  value={formData.top_description || ''}
-                  onChange={(content) => handleChange('top_description', content)}
-                  height={280}
-                  placeholder={`Write top overview description for ${formData.name || singularTitle}...`}
-                />
+                <div className="border border-slate-300 rounded-lg overflow-hidden shadow-2xs">
+                  <div className="bg-[#f6f7f7] border-b border-slate-300 px-3 py-1.5 flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMediaModalField('top_description_editor');
+                        setMediaModalOpen(true);
+                      }}
+                      className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded text-xs font-medium shadow-2xs transition-colors cursor-pointer"
+                    >
+                      <ImageIcon size={13} className="text-[#2271b1]" />
+                      <span>Add Media</span>
+                    </button>
+                    <span className="text-[11px] text-slate-500 font-normal">
+                      Insert images from media library
+                    </span>
+                  </div>
+                  <div className="p-0.5 bg-white">
+                    <JoditEditorWrapper
+                      value={formData.top_description || ''}
+                      onChange={(content) => handleChange('top_description', content)}
+                      height={280}
+                      placeholder={`Write top overview description for ${formData.name || singularTitle}...`}
+                    />
+                  </div>
+                </div>
                 <p className="text-[11px] text-slate-400">
                   Rendered prominently at the top of the mock test directory and sub-directory page.
                 </p>
@@ -833,17 +915,75 @@ export default function TaxonomyManager({
           {/* Row 4: Description (Rich Text Editor) */}
           <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-6">
             <label className="w-36 sm:w-44 text-xs sm:text-sm font-semibold text-slate-800 pt-2 shrink-0">
-              Description
+              Description / MCQ Intro
             </label>
             <div className="flex-1 min-w-0 max-w-4xl space-y-1.5">
-              <JoditEditorWrapper
-                value={formData.description || ''}
-                onChange={(content) => handleChange('description', content)}
-                height={260}
-                placeholder={`Enter ${singularTitle.toLowerCase()} description...`}
-              />
-              <p className="text-[11px] text-slate-400">
-                The general description of this {singularTitle.toLowerCase()}.
+              <div className="border border-slate-300 rounded-lg overflow-hidden shadow-2xs">
+                <div className="bg-[#f6f7f7] border-b border-slate-300 px-3 py-1.5 flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMediaModalField('description_editor');
+                      setMediaModalOpen(true);
+                    }}
+                    className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded text-xs font-medium shadow-2xs transition-colors cursor-pointer"
+                  >
+                    <ImageIcon size={13} className="text-[#2271b1]" />
+                    <span>Add Media</span>
+                  </button>
+                  <span className="text-[11px] text-slate-500 font-normal">
+                    Click to insert images directly into this description
+                  </span>
+                </div>
+                <div className="p-0.5 bg-white">
+                  <JoditEditorWrapper
+                    value={formData.description || ''}
+                    onChange={(content) => handleChange('description', content)}
+                    height={280}
+                    placeholder={`Enter ${singularTitle.toLowerCase()} description or MCQ page editorial content...`}
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                This description directly appears as the introductory editorial guide on the public {singularTitle.toLowerCase()} MCQ questions page.
+              </p>
+            </div>
+          </div>
+
+          {/* Row 4b: Description / MCQ Intro (Hindi) (Rich Text Editor) */}
+          <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-6">
+            <label className="w-36 sm:w-44 text-xs sm:text-sm font-semibold text-slate-800 pt-2 shrink-0">
+              Description / MCQ Intro (Hindi)
+            </label>
+            <div className="flex-1 min-w-0 max-w-4xl space-y-1.5">
+              <div className="border border-slate-300 rounded-lg overflow-hidden shadow-2xs">
+                <div className="bg-[#f6f7f7] border-b border-slate-300 px-3 py-1.5 flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMediaModalField('description_hi_editor');
+                      setMediaModalOpen(true);
+                    }}
+                    className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded text-xs font-medium shadow-2xs transition-colors cursor-pointer"
+                  >
+                    <ImageIcon size={13} className="text-[#2271b1]" />
+                    <span>Add Media</span>
+                  </button>
+                  <span className="text-[11px] text-slate-500 font-normal">
+                    Click to insert images directly into this Hindi description
+                  </span>
+                </div>
+                <div className="p-0.5 bg-white">
+                  <JoditEditorWrapper
+                    value={formData.description_hi || ''}
+                    onChange={(content) => handleChange('description_hi', content)}
+                    height={280}
+                    placeholder={`Enter ${singularTitle.toLowerCase()} description or MCQ editorial content in Hindi...`}
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                This description powers the public Hindi MCQ questions page (<code>/{formData.slug || 'slug'}/hindi-language/mcq-questions/</code>).
               </p>
             </div>
           </div>
@@ -855,12 +995,32 @@ export default function TaxonomyManager({
                 Bottom Syllabus &amp; SEO Description
               </label>
               <div className="flex-1 min-w-0 max-w-4xl space-y-1.5">
-                <JoditEditorWrapper
-                  value={formData.bottom_description || ''}
-                  onChange={(content) => handleChange('bottom_description', content)}
-                  height={320}
-                  placeholder={`Write comprehensive exam pattern, syllabus breakdown, FAQs and SEO content...`}
-                />
+                <div className="border border-slate-300 rounded-lg overflow-hidden shadow-2xs">
+                  <div className="bg-[#f6f7f7] border-b border-slate-300 px-3 py-1.5 flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMediaModalField('bottom_description_editor');
+                        setMediaModalOpen(true);
+                      }}
+                      className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded text-xs font-medium shadow-2xs transition-colors cursor-pointer"
+                    >
+                      <ImageIcon size={13} className="text-[#2271b1]" />
+                      <span>Add Media</span>
+                    </button>
+                    <span className="text-[11px] text-slate-500 font-normal">
+                      Insert images from media library
+                    </span>
+                  </div>
+                  <div className="p-0.5 bg-white">
+                    <JoditEditorWrapper
+                      value={formData.bottom_description || ''}
+                      onChange={(content) => handleChange('bottom_description', content)}
+                      height={320}
+                      placeholder={`Write comprehensive exam pattern, syllabus breakdown, FAQs and SEO content...`}
+                    />
+                  </div>
+                </div>
                 <p className="text-[11px] text-slate-400">
                   Rendered at the bottom of the page beneath test series cards for in-depth Google ranking, pattern tables, and FAQs.
                 </p>
@@ -868,27 +1028,113 @@ export default function TaxonomyManager({
             </div>
           )}
 
-          {/* Row 5: SEO Data */}
+          {/* Row 5: MCQ Page Integration & SEO Settings */}
           {showSeo && (
             <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-6">
               <label className="w-36 sm:w-44 text-xs sm:text-sm font-semibold text-slate-800 pt-2 shrink-0">
-                SEO Data
+                MCQ &amp; SEO Settings
               </label>
-              <div className="flex-1 min-w-0 max-w-4xl border border-slate-300/90 rounded-xl overflow-hidden bg-white shadow-2xs">
-                <div
-                  onClick={() => setIsSeoOpen(!isSeoOpen)}
-                  className="px-4 py-2.5 bg-[#f8fafc] hover:bg-slate-100/80 border-b border-slate-200 flex items-center justify-between cursor-pointer select-none transition-colors"
-                >
-                  <span className="text-xs font-bold text-slate-800">SEO Tags Section</span>
-                  <span className="text-slate-500 hover:text-slate-800 text-base font-bold px-1">
-                    {isSeoOpen ? '−' : '+'}
-                  </span>
+              <div className="flex-1 min-w-0 max-w-4xl border border-blue-200 rounded-xl overflow-hidden bg-white shadow-2xs">
+                {/* Visual Integration Info Header */}
+                <div className="bg-gradient-to-r from-blue-50/90 via-indigo-50/60 to-slate-50 border-b border-blue-200/80 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-start sm:items-center gap-2.5">
+                    <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-2xs shrink-0">
+                      <FileText size={15} />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-xs sm:text-sm font-bold text-slate-900">
+                          MCQ Public Page Configuration
+                        </h4>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+                          Dynamic SEO
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        Title, description, and SEO metadata entered here directly power the public MCQ questions page.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Public Link Badges */}
+                  {formData.slug && (
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <a
+                        href={`/${formData.slug}/mcq-questions/`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-blue-50 text-blue-700 border border-blue-300 rounded text-[11px] font-semibold transition-colors shadow-2xs"
+                        title="Open live English MCQ page"
+                      >
+                        <ExternalLink size={11} />
+                        <span>English Page</span>
+                      </a>
+                      <a
+                        href={`/${formData.slug}/hindi-language/mcq-questions/`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-amber-50 text-amber-700 border border-amber-300 rounded text-[11px] font-semibold transition-colors shadow-2xs"
+                        title="Open live Hindi MCQ page"
+                      >
+                        <ExternalLink size={11} />
+                        <span>Hindi Page</span>
+                      </a>
+                    </div>
+                  )}
                 </div>
 
-                {isSeoOpen && (
-                  <div className="p-4 sm:p-5 space-y-4 bg-white">
+                <div className="p-4 sm:p-5 space-y-4 bg-white">
+                  {/* MCQ Page Heading (H1) - English */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-bold text-slate-800">
+                        MCQ Page Heading (H1 Headline - English)
+                      </label>
+                      <span className="text-[11px] text-slate-400">Optional custom H1</span>
+                    </div>
+                    <input
+                      type="text"
+                      value={formData.mcq_title || formData.seo?.custom_h1 || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        handleChange('mcq_title', val);
+                        handleSeoChange('custom_h1', val);
+                      }}
+                      placeholder={`e.g. 385+ ${formData.name || singularTitle} Questions | GK Questions MCQ with Answers in English`}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2271b1] focus:ring-1 focus:ring-[#2271b1]"
+                    />
+                    <p className="text-[11px] text-slate-500">
+                      Appears as the primary H1 headline at the top of the English MCQ questions page. If left blank, automatically displays: <em>&quot;[Count]+ {formData.name || singularTitle} Questions with Answers in English&quot;</em>.
+                    </p>
+                  </div>
+
+                  {/* MCQ Page Heading (H1) - Hindi */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-bold text-slate-800">
+                        MCQ Page Heading (H1 Headline - Hindi)
+                      </label>
+                      <span className="text-[11px] text-slate-400">Hindi route override</span>
+                    </div>
+                    <input
+                      type="text"
+                      value={formData.mcq_title_hi || ''}
+                      onChange={(e) => handleChange('mcq_title_hi', e.target.value)}
+                      placeholder={`e.g. 385+ ${formData.name || singularTitle} महत्वपूर्ण प्रश्नोत्तर (MCQ) हिंदी में`}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2271b1] focus:ring-1 focus:ring-[#2271b1]"
+                    />
+                    <p className="text-[11px] text-slate-500">
+                      Appears as the primary H1 headline on the Hindi MCQ questions page (<code>/{formData.slug || 'slug'}/hindi-language/mcq-questions/</code>).
+                    </p>
+                  </div>
+
+                  <div className="border-t border-slate-200 pt-3">
+                    <h5 className="text-xs font-bold text-slate-700 mb-2 uppercase tracking-wide">
+                      Search Engine (Google) Snippet &amp; Meta Tags
+                    </h5>
+
                     {/* Allow Indexing */}
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 mb-3">
                       <input
                         type="checkbox"
                         id="edit_allow_indexing"
@@ -897,34 +1143,34 @@ export default function TaxonomyManager({
                         className="rounded border-slate-300 text-[#2271b1] focus:ring-[#2271b1] w-4 h-4 cursor-pointer"
                       />
                       <label htmlFor="edit_allow_indexing" className="text-xs font-semibold text-slate-700 cursor-pointer">
-                        Allow Indexing:
+                        Allow search engines to index this page (Recommended)
                       </label>
                     </div>
 
                     {/* Meta Title */}
-                    <div className="space-y-1">
+                    <div className="space-y-1 mb-3">
                       <label className="block text-[11px] font-semibold text-slate-700">
-                        Meta Title
+                        SEO Meta Title
                       </label>
                       <input
                         type="text"
                         value={formData.seo?.meta_title || ''}
                         onChange={(e) => handleSeoChange('meta_title', e.target.value)}
-                        placeholder="Meta title for search engines"
+                        placeholder="Meta title displayed in browser tab and search engine results"
                         className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2271b1] focus:ring-1 focus:ring-[#2271b1]"
                       />
                     </div>
 
                     {/* Meta Keywords */}
-                    <div className="space-y-1">
+                    <div className="space-y-1 mb-3">
                       <label className="block text-[11px] font-semibold text-slate-700">
-                        Meta Keywords
+                        SEO Meta Keywords
                       </label>
                       <input
                         type="text"
                         value={formData.seo?.meta_keywords || ''}
                         onChange={(e) => handleSeoChange('meta_keywords', e.target.value)}
-                        placeholder="keyword1, keyword2, tag3"
+                        placeholder="e.g. history mcq, history gk questions, competitive exam history"
                         className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2271b1] focus:ring-1 focus:ring-[#2271b1]"
                       />
                     </div>
@@ -932,18 +1178,21 @@ export default function TaxonomyManager({
                     {/* Meta Description */}
                     <div className="space-y-1">
                       <label className="block text-[11px] font-semibold text-slate-700">
-                        Meta Description
+                        SEO Meta Description
                       </label>
                       <textarea
                         rows={3}
                         value={formData.seo?.meta_description || ''}
                         onChange={(e) => handleSeoChange('meta_description', e.target.value)}
-                        placeholder="Meta description snippet for search engines"
+                        placeholder="Snippet displayed underneath the title in search engine results"
                         className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2271b1] focus:ring-1 focus:ring-[#2271b1] resize-y"
                       />
+                      <p className="text-[11px] text-slate-400">
+                        If left blank, search engines will use the Description editor content above.
+                      </p>
                     </div>
                   </div>
-                )}
+                </div>
               </div>
             </div>
           )}
@@ -973,15 +1222,7 @@ export default function TaxonomyManager({
         <MediaLibraryModal
           isOpen={mediaModalOpen}
           onClose={() => setMediaModalOpen(false)}
-          onSelect={(media) => {
-            const selectedUrl =
-              media.url ||
-              (media.path && media.name ? `${media.path}/${media.name}` : '') ||
-              media.file ||
-              getImageUrl(media, '');
-            handleChange(mediaModalField || 'image', selectedUrl);
-            setMediaModalOpen(false);
-          }}
+          onSelect={handleMediaSelect}
         />
       </div>
     );
@@ -1015,8 +1256,9 @@ export default function TaxonomyManager({
 
       {/* Top Header: Title + Right-aligned Search Form (Matching Blogs) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-2">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           <h1 className="text-xl font-normal text-slate-900 tracking-tight">{title}</h1>
+          {headerActions}
         </div>
 
         {/* Top Right Search Form */}
@@ -1109,7 +1351,7 @@ export default function TaxonomyManager({
                 </p>
               ) : (
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  The "slug" is the URL-friendly version of the name. It is usually all lowercase and contains only letters, numbers, and hyphens.
+                  The &quot;slug&quot; is the URL-friendly version of the name. It is usually all lowercase and contains only letters, numbers, and hyphens.
                 </p>
               )}
             </div>
@@ -1151,9 +1393,23 @@ export default function TaxonomyManager({
 
             {/* Description Field */}
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Description
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Description
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMediaModalField('description_textarea');
+                    setMediaModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] text-[#2271b1] hover:underline cursor-pointer"
+                  title="Insert image URL from media library"
+                >
+                  <ImageIcon size={12} />
+                  <span>Insert Media</span>
+                </button>
+              </div>
               <textarea
                 rows={3}
                 value={formData.description || ''}
@@ -1162,7 +1418,38 @@ export default function TaxonomyManager({
                 className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded text-slate-800 focus:outline-none focus:border-[#2271b1] resize-y"
               />
               <p className="text-[11px] text-slate-400 mt-0.5">
-                The description is not prominent by default; however, some themes may show it.
+                The general description of this {singularTitle.toLowerCase()}. Also powers the public MCQ page introductory guide.
+              </p>
+            </div>
+
+            {/* Description (Hindi) Field */}
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Description (Hindi)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMediaModalField('description_hi_textarea');
+                    setMediaModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] text-[#2271b1] hover:underline cursor-pointer"
+                  title="Insert image URL from media library"
+                >
+                  <ImageIcon size={12} />
+                  <span>Insert Media</span>
+                </button>
+              </div>
+              <textarea
+                rows={3}
+                value={formData.description_hi || ''}
+                onChange={(e) => handleChange('description_hi', e.target.value)}
+                placeholder="Write Hindi overview for MCQ page..."
+                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded text-slate-800 focus:outline-none focus:border-[#2271b1] resize-y"
+              />
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Powers the public Hindi MCQ questions page guide.
               </p>
             </div>
 
@@ -1175,14 +1462,49 @@ export default function TaxonomyManager({
                   className="w-full flex items-center justify-between px-3 py-2 bg-[#f6f7f7] hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
                 >
                   <span className="flex items-center gap-1.5">
-                    <span>SEO Tag</span>
-                    <span className="text-[10px] font-normal text-slate-500">(Meta & Indexing)</span>
+                    <span>SEO &amp; MCQ Settings</span>
+                    <span className="text-[10px] font-normal text-slate-500">(Meta &amp; Heading)</span>
                   </span>
                   {isSeoOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                 </button>
 
                 {isSeoOpen && (
                   <div className="p-3 space-y-2.5 bg-white border-t border-slate-200">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        MCQ Page Heading (H1 Headline - English)
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.mcq_title || formData.seo?.custom_h1 || ''}
+                        onChange={(e) => {
+                          handleChange('mcq_title', e.target.value);
+                          handleSeoChange('custom_h1', e.target.value);
+                        }}
+                        placeholder={`e.g. 385+ ${formData.name || singularTitle} Questions | GK MCQ`}
+                        className="w-full px-2 py-1 text-xs bg-white border border-slate-300 rounded text-slate-700 focus:outline-none focus:border-[#2271b1]"
+                      />
+                      <span className="text-[10px] text-slate-400 block mt-0.5">
+                        Optional custom H1 on /{formData.slug || 'slug'}/mcq-questions
+                      </span>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        MCQ Page Heading (H1 Headline - Hindi)
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.mcq_title_hi || ''}
+                        onChange={(e) => handleChange('mcq_title_hi', e.target.value)}
+                        placeholder={`e.g. 385+ ${formData.name || singularTitle} महत्वपूर्ण प्रश्नोत्तर (MCQ)`}
+                        className="w-full px-2 py-1 text-xs bg-white border border-slate-300 rounded text-slate-700 focus:outline-none focus:border-[#2271b1]"
+                      />
+                      <span className="text-[10px] text-slate-400 block mt-0.5">
+                        Optional custom H1 on /{formData.slug || 'slug'}/hindi-language/mcq-questions
+                      </span>
+                    </div>
+
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                         Allow search engines to show this in search results?
@@ -1337,11 +1659,18 @@ export default function TaxonomyManager({
                           className="w-12 h-12 rounded"
                         />
                         <div className="flex-1 min-w-0">
-                          <div
-                            className="font-bold text-[#0073aa] hover:underline cursor-pointer text-xs leading-snug"
-                            onClick={() => handleEdit(item)}
-                          >
-                            {item.name}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className="font-bold text-[#0073aa] hover:underline cursor-pointer text-xs leading-snug"
+                              onClick={() => handleEdit(item)}
+                            >
+                              {item.name}
+                            </span>
+                            {(item.subject_code || item.exam_code) && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                Code: #{item.subject_code || item.exam_code}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-500 font-mono mt-0.5 truncate">
                             Slug: {item.slug}
@@ -1470,8 +1799,15 @@ export default function TaxonomyManager({
                           </td>
 
                           <td className="py-2 px-3 align-middle">
-                            <div className="font-semibold text-slate-900 hover:text-[#2271b1] cursor-pointer" onClick={() => handleEdit(item)}>
-                              {item.name}
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-slate-900 hover:text-[#2271b1] cursor-pointer" onClick={() => handleEdit(item)}>
+                                {item.name}
+                              </span>
+                              {(item.subject_code || item.exam_code) && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                  #{item.subject_code || item.exam_code}
+                                </span>
+                              )}
                             </div>
                             {!columns.some((col) => (col.header || '').toLowerCase() === 'description') && item.description && (
                               <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5 max-w-xs">
@@ -1554,11 +1890,7 @@ export default function TaxonomyManager({
       <MediaLibraryModal
         isOpen={mediaModalOpen}
         onClose={() => setMediaModalOpen(false)}
-        onSelect={(media) => {
-          const selectedUrl = media.url || (media.path && media.name ? `${media.path}/${media.name}` : '') || media.file || getImageUrl(media, '');
-          handleChange(mediaModalField || 'image', selectedUrl);
-          setMediaModalOpen(false);
-        }}
+        onSelect={handleMediaSelect}
       />
 
       {/* Delete Confirmation Modal */}

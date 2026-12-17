@@ -3,21 +3,21 @@ import CredentialsProvider from 'next-auth/providers/credentials';
 import GoogleProvider from 'next-auth/providers/google';
 import { decode as defaultDecode } from 'next-auth/jwt';
 
-const BACKEND_URL =
-  process.env.INTERNAL_BACKEND_URL ||
-  process.env.BACKEND_URL ||
-  process.env.NEXT_PUBLIC_BACKEND_URL ||
-  (process.env.NODE_ENV === 'production'
-    ? 'https://education-masters-cv8z.vercel.app'
-    : 'http://localhost:5001');
+import { BACKEND_URL } from '@/config/api.config.js';
 const NEXTAUTH_SECRET = process.env.NEXTAUTH_SECRET || 'educationmasters_nextauth_secret_2026_super_secure_key';
 
 const getTodayDateString = (dateObj = new Date()) => {
-  const d = new Date(dateObj);
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  try {
+    const d = new Date(dateObj);
+    if (isNaN(d.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
+  } catch {
+    const d = new Date(dateObj);
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
 };
 
 export const authOptions = {
@@ -182,27 +182,43 @@ export const authOptions = {
         token.role = user.role;
         token.permissions = user.permissions;
         token.institute_id = user.institute_id;
-        token.login_time = user.login_time;
+        token.login_time = user.login_time || new Date().toISOString();
         token.logout_time = user.logout_time;
         token.last_login_time = user.last_login_time;
-        token.session_date = user.session_date;
+        token.session_date = user.session_date || getTodayDateString(new Date());
         token.expires_at = user.expires_at;
         token.accessToken = user.accessToken;
+        token.backendUrl = BACKEND_URL;
       }
       if (trigger === 'update' && session) {
         if (session.logout_time) token.logout_time = session.logout_time;
         if (session.login_time) token.login_time = session.login_time;
       }
 
+      // Invalidate legacy sessions missing backendUrl or issued for a different api.config.js BACKEND_URL
+      if (!token?.backendUrl || token.backendUrl !== BACKEND_URL) {
+        token.isExpired = true;
+        return token;
+      }
+
       // Check if session has expired past 12:00 AM midnight or on next calendar day
       const now = new Date();
       const todayStr = getTodayDateString(now);
 
+      // Grace period for recent logins (within 2 hours) to avoid false expiries due to clock skew or midnight boundaries
+      const loginTimeMs = token?.login_time ? new Date(token.login_time).getTime() : 0;
+      const isRecentlyLoggedIn = loginTimeMs > 0 && (now.getTime() - loginTimeMs) < (2 * 60 * 60 * 1000);
+
       const isDateExpired = Boolean(token?.session_date && token.session_date !== todayStr);
       const isTimeExpired = Boolean(token?.expires_at && now.getTime() >= new Date(token.expires_at).getTime());
 
-      if (isDateExpired || isTimeExpired) {
+      if ((isDateExpired || isTimeExpired) && !isRecentlyLoggedIn) {
         token.isExpired = true;
+      } else if (isRecentlyLoggedIn) {
+        token.isExpired = false;
+        if (token.session_date !== todayStr) {
+          token.session_date = todayStr;
+        }
       }
 
       return token;
@@ -230,10 +246,38 @@ export const authOptions = {
       }
       return session || {};
     },
+    async redirect({ url, baseUrl }) {
+      // Determine effective baseUrl (avoid localhost leakage in production)
+      let resolvedBase = baseUrl;
+      if (
+        (process.env.NODE_ENV === 'production' || !resolvedBase || resolvedBase.includes('localhost')) &&
+        process.env.NEXTAUTH_URL &&
+        !process.env.NEXTAUTH_URL.includes('localhost')
+      ) {
+        resolvedBase = process.env.NEXTAUTH_URL;
+      } else if (process.env.NODE_ENV === 'production' && resolvedBase.includes('localhost')) {
+        resolvedBase = 'https://educationmasters.in';
+      }
+
+      // Allows relative callback URLs
+      if (url.startsWith('/')) return `${resolvedBase}${url}`;
+
+      // Allows callback URLs on the same origin or production domain
+      try {
+        const targetUrl = new URL(url);
+        if (targetUrl.origin === resolvedBase || targetUrl.hostname.includes('educationmasters.in')) {
+          return url;
+        }
+      } catch {
+        // fallback
+      }
+      return resolvedBase;
+    },
   },
 
   pages: {
     signIn: '/edu-login',
+    signOut: '/',
   },
   session: {
     strategy: 'jwt',
@@ -242,5 +286,19 @@ export const authOptions = {
   secret: NEXTAUTH_SECRET,
 };
 
-const handler = NextAuth(authOptions);
+const nextAuthHandler = NextAuth(authOptions);
+
+const handler = async (req, ctx) => {
+  try {
+    const host = req?.headers?.get('x-forwarded-host') || req?.headers?.get('host');
+    const proto = req?.headers?.get('x-forwarded-proto') || (host && !host.includes('localhost') ? 'https' : 'http');
+    if (host && !host.includes('localhost') && !host.includes('127.0.0.1')) {
+      process.env.NEXTAUTH_URL = `${proto}://${host}`;
+    }
+  } catch {
+    // ignore
+  }
+  return nextAuthHandler(req, ctx);
+};
+
 export { handler as GET, handler as POST };

@@ -62,12 +62,17 @@ const mockTestSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    has_sectional_timing: {
+      type: Boolean,
+      default: false,
+    },
     sections: [
       {
         name: { type: String, required: true },
         duration_minutes: { type: Number, default: 0 },
         marks: { type: Number, default: 0 },
         question_count: { type: Number, default: 0 },
+        sub_sections: [{ type: String, trim: true }],
       },
     ],
     questions: [
@@ -79,6 +84,10 @@ const mockTestSchema = new mongoose.Schema(
     total_questions: {
       type: Number,
       default: 0,
+    },
+    target_questions: {
+      type: Number,
+      default: 100,
     },
     total_attempts: {
       type: Number,
@@ -112,6 +121,13 @@ const mockTestSchema = new mongoose.Schema(
 mockTestSchema.pre('save', function (next) {
   if (this.questions && Array.isArray(this.questions)) {
     this.total_questions = this.questions.length;
+  }
+  if (!this.target_questions || this.target_questions === 0) {
+    if (this.questions && this.questions.length > 0) {
+      this.target_questions = this.medium === 'Bilingual' ? Math.ceil(this.questions.length / 2) : this.questions.length;
+    } else {
+      this.target_questions = 100;
+    }
   }
   if (this.is_paid !== undefined) {
     this.is_free = !this.is_paid;

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
@@ -17,20 +17,78 @@ import {
   Loader2,
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   ChevronDown,
   Filter,
   CheckSquare,
   HelpCircle,
+  Image as ImageIcon,
 } from 'lucide-react';
 import ExcelQuestionImportModal from '@/components/admin/ExcelQuestionImportModal';
 import DeleteConfirmModal from '@/components/admin/DeleteConfirmModal';
+import AdminLoader from '@/components/admin/AdminLoader';
 import { getAuthToken } from '@/utils/auth';
 import { toast } from '@/context/ToastContext';
 
-export default function QuestionsListPage() {
+const ALLOWED_LIMITS = [20, 50, 100, 200, 500, 1000];
+const LIMIT_STORAGE_KEY = 'edu_admin_questions_limit';
+const limitListeners = new Set();
+const emptySubscribe = () => () => {};
+
+function subscribeLimit(callback) {
+  limitListeners.add(callback);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', callback);
+  }
+  return () => {
+    limitListeners.delete(callback);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', callback);
+    }
+  };
+}
+
+function getClientLimitSnapshot() {
+  try {
+    const saved = window.localStorage.getItem(LIMIT_STORAGE_KEY);
+    if (saved) {
+      const parsed = parseInt(saved, 10);
+      if (ALLOWED_LIMITS.includes(parsed)) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 20;
+}
+
+function getServerLimitSnapshot() {
+  return 20;
+}
+
+function persistQuestionLimit(newLimit) {
+  try {
+    window.localStorage.setItem(LIMIT_STORAGE_KEY, String(newLimit));
+  } catch {
+    // ignore storage errors
+  }
+  limitListeners.forEach((cb) => cb());
+}
+
+function QuestionsListContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
+  const authToken = getAuthToken(session);
+  const isSessionReady = sessionStatus !== 'loading';
+  const isHydrated = useSyncExternalStore(emptySubscribe, () => true, () => false);
+  const limit = useSyncExternalStore(
+    subscribeLimit,
+    getClientLimitSnapshot,
+    getServerLimitSnapshot
+  );
 
   // State
   const [questions, setQuestions] = useState([]);
@@ -42,12 +100,16 @@ export default function QuestionsListPage() {
     pending: 0,
     trash: 0,
   });
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: 20,
+  const [page, setPage] = useState(1);
+  const [paginationMeta, setPaginationMeta] = useState({
     total: 0,
     pages: 1,
   });
+  const [jumpPageInput, setJumpPageInput] = useState('');
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  const activeRequestIdRef = useRef(0);
+  const optionsFetchedTokenRef = useRef(undefined);
 
   // Filters
   const [activeTab, setActiveTab] = useState(searchParams.get('status') || 'all');
@@ -75,89 +137,204 @@ export default function QuestionsListPage() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [serverMessage, setServerMessage] = useState(null);
 
-  // Fetch filter options (Subjects & States)
+  const triggerReload = useCallback((showLoader = true) => {
+    if (showLoader) setLoading(true);
+    setRefreshTick((t) => t + 1);
+  }, []);
+
+  const handlePageChange = useCallback(
+    (nextPage, { scrollTop = false } = {}) => {
+      const maxPages = Math.max(1, paginationMeta.pages || 1);
+      const normalized = Math.min(Math.max(1, Number(nextPage) || 1), maxPages);
+      setSelectedIds([]);
+      setLoading(true);
+      setPage(normalized);
+      if (scrollTop && typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [paginationMeta.pages]
+  );
+
+  const handleLimitChange = useCallback(
+    (newLimit, { scrollTop = false } = {}) => {
+      const lim = Number(newLimit);
+      if (!ALLOWED_LIMITS.includes(lim)) return;
+      setSelectedIds([]);
+      setLoading(true);
+      setPage(1);
+      if (lim === limit) {
+        setRefreshTick((t) => t + 1);
+      } else {
+        persistQuestionLimit(lim);
+      }
+      if (scrollTop && typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [limit]
+  );
+
+  // Fetch filter options (Subjects, States & Mock Series) once per auth token
   useEffect(() => {
+    if (!isHydrated || !isSessionReady) return;
+    const tokenKey = authToken || '';
+    if (optionsFetchedTokenRef.current === tokenKey) return;
+    optionsFetchedTokenRef.current = tokenKey;
+
+    const controller = new AbortController();
     const fetchOptions = async () => {
       try {
+        const headers = {
+          'x-bypass-cache': '1',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        };
         const [subRes, stRes, msRes] = await Promise.all([
-          fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/subjects?limit=200`),
-          fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/states?all=true`),
-          fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/mock-test-series?limit=200&status=all`),
+          fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/subjects?limit=200`, {
+            signal: controller.signal,
+          }),
+          fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/states?all=true`, {
+            signal: controller.signal,
+          }),
+          fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/mock-test-series?limit=200&status=all`, {
+            cache: 'no-store',
+            headers,
+            signal: controller.signal,
+          }),
         ]);
-        const subData = await subRes.json();
-        const stData = await stRes.json();
-        const msData = await msRes.json();
+        const [subData, stData, msData] = await Promise.all([
+          subRes.json(),
+          stRes.json(),
+          msRes.json(),
+        ]);
+        if (controller.signal.aborted) return;
         if (subData.success) setSubjectsList(subData.data || []);
         if (stData.success) setStatesList(stData.data || []);
         if (msData.success) setMockSeriesList(msData.data || []);
       } catch (err) {
+        if (err?.name === 'AbortError') return;
         console.error('Error fetching filter options:', err);
       }
     };
     fetchOptions();
-  }, []);
 
-  // Fetch Questions
-  const fetchQuestions = useCallback(async () => {
-    try {
-      setLoading(true);
-      const query = new URLSearchParams({
-        page: String(pagination.page),
-        limit: String(pagination.limit),
-        status: activeTab,
-        search: activeSearch,
-        subject: selectedSubject,
-        state: selectedState,
-        mock_test_series: selectedMockSeries,
-        date: selectedDate,
-      });
-
-      const token = getAuthToken(session);
-      const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/questions?${query}`,
-        {
-          cache: 'no-store',
-          headers: {
-            'Content-Type': 'application/json',
-            'Cache-Control': 'no-cache',
-            'x-bypass-cache': '1',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-        }
-      );
-      const data = await res.json();
-
-      if (data.success) {
-        setQuestions(data.data || []);
-        if (data.counts) setCounts(data.counts);
-        if (data.pagination) setPagination(data.pagination);
-      } else {
-        setServerMessage({ type: 'error', text: data.message || 'Failed to load questions' });
+    return () => {
+      controller.abort();
+      if (optionsFetchedTokenRef.current === tokenKey) {
+        optionsFetchedTokenRef.current = undefined;
       }
-    } catch (err) {
-      console.error('Questions fetch error:', err);
-      setServerMessage({ type: 'error', text: 'Error connecting to server to fetch questions.' });
-    } finally {
-      setLoading(false);
-    }
-  }, [pagination.page, pagination.limit, activeTab, activeSearch, selectedSubject, selectedState, selectedMockSeries, selectedDate, session]);
+    };
+  }, [isHydrated, isSessionReady, authToken]);
 
+  // Fetch Questions with AbortController & request-sequence protection
   useEffect(() => {
-    fetchQuestions();
-  }, [fetchQuestions]);
+    if (!isHydrated || !isSessionReady) return;
+
+    const controller = new AbortController();
+    const requestId = ++activeRequestIdRef.current;
+
+    const loadQuestions = async () => {
+      try {
+        const query = new URLSearchParams({
+          page: String(page),
+          limit: String(limit),
+          status: activeTab,
+          search: activeSearch,
+          subject: selectedSubject,
+          state: selectedState,
+          mock_test_series: selectedMockSeries,
+          date: selectedDate,
+          compact: '1',
+        });
+
+        const res = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/questions?${query}`,
+          {
+            cache: 'no-store',
+            signal: controller.signal,
+            headers: {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'no-cache',
+              'x-bypass-cache': '1',
+              ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+            },
+          }
+        );
+        const data = await res.json();
+
+        if (controller.signal.aborted || requestId !== activeRequestIdRef.current) {
+          return;
+        }
+
+        if (data.success) {
+          const serverTotal = data.pagination?.total ?? 0;
+          const serverPages = Math.max(1, data.pagination?.pages || 1);
+          setQuestions(data.data || []);
+          if (data.counts) setCounts(data.counts);
+          setPaginationMeta({ total: serverTotal, pages: serverPages });
+          if (page > serverPages) {
+            setPage(serverPages);
+          }
+        } else {
+          setServerMessage({ type: 'error', text: data.message || 'Failed to load questions' });
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError' || requestId !== activeRequestIdRef.current) {
+          return;
+        }
+        console.error('Questions fetch error:', err);
+        setServerMessage({ type: 'error', text: 'Error connecting to server to fetch questions.' });
+      } finally {
+        if (!controller.signal.aborted && requestId === activeRequestIdRef.current) {
+          setLoading(false);
+        }
+      }
+    };
+
+    loadQuestions();
+
+    return () => {
+      controller.abort();
+    };
+  }, [
+    isHydrated,
+    isSessionReady,
+    page,
+    limit,
+    activeTab,
+    activeSearch,
+    selectedSubject,
+    selectedState,
+    selectedMockSeries,
+    selectedDate,
+    authToken,
+    refreshTick,
+  ]);
 
   // Tab change
   const handleTabChange = (tabKey) => {
     setActiveTab(tabKey);
     setSelectedIds([]);
-    setPagination((prev) => ({ ...prev, page: 1 }));
+    setLoading(true);
+    if (page === 1) {
+      setRefreshTick((t) => t + 1);
+    } else {
+      setPage(1);
+    }
   };
 
   // Search submit
   const handleSearch = (e) => {
     if (e) e.preventDefault();
-    setActiveSearch(searchTerm.trim());
-    setPagination((prev) => ({ ...prev, page: 1 }));
+    const trimmed = searchTerm.trim();
+    setSelectedIds([]);
+    setLoading(true);
+    if (trimmed === activeSearch && page === 1) {
+      setRefreshTick((t) => t + 1);
+    } else {
+      setActiveSearch(trimmed);
+      setPage(1);
+    }
   };
 
   // Selection handlers
@@ -221,7 +398,7 @@ export default function QuestionsListPage() {
         toast.success(msg);
         setSelectedIds([]);
         setBulkAction('');
-        fetchQuestions();
+        triggerReload();
       } else {
         const errMsg = data.message || 'Failed to apply bulk action.';
         setServerMessage({ type: 'error', text: errMsg });
@@ -247,7 +424,7 @@ export default function QuestionsListPage() {
     if (!itemToDelete) return;
     try {
       setIsDeleting(true);
-      const token = getAuthToken(session);
+      const token = authToken || getAuthToken(session);
       const isPermanently = activeTab === 'trash';
 
       const res = await fetch(
@@ -267,7 +444,8 @@ export default function QuestionsListPage() {
           text: msg,
         });
         toast.success(msg);
-        fetchQuestions();
+        setSelectedIds((prev) => prev.filter((id) => id !== itemToDelete._id));
+        triggerReload();
       } else {
         const errMsg = data.message || 'Failed to delete question.';
         setServerMessage({ type: 'error', text: errMsg });
@@ -288,7 +466,7 @@ export default function QuestionsListPage() {
   // Single Question Restore
   const handleRestore = async (id) => {
     try {
-      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+      const token = authToken || getAuthToken(session);
       const res = await fetch(
         `${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/questions/${id}/restore`,
         {
@@ -301,7 +479,8 @@ export default function QuestionsListPage() {
         const msg = 'Question restored to published.';
         setServerMessage({ type: 'success', text: msg });
         toast.success(msg);
-        fetchQuestions();
+        setSelectedIds((prev) => prev.filter((item) => item !== id));
+        triggerReload();
       } else {
         const errMsg = data.message || 'Failed to restore question.';
         setServerMessage({ type: 'error', text: errMsg });
@@ -328,7 +507,7 @@ export default function QuestionsListPage() {
     );
 
     try {
-      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+      const token = authToken || getAuthToken(session);
       const res = await fetch(
         `${process.env.NEXT_PUBLIC_API_URL || ''}/apis/v1/questions/${id}`,
         {
@@ -350,7 +529,7 @@ export default function QuestionsListPage() {
         });
         toast.success(msg);
         setTimeout(() => setServerMessage(null), 3000);
-        fetchQuestions();
+        triggerReload(false);
       } else {
         setQuestions(prevQuestions);
         const errMsg = data.message || 'Failed to update status.';
@@ -468,39 +647,67 @@ export default function QuestionsListPage() {
         })}
       </div>
 
-      {/* Filter Toolbar (Bulk Actions + Dropdowns) */}
+      {/* Filter Toolbar (Bulk Actions + Per Page + Dropdowns) */}
       <div className="flex flex-wrap items-center justify-between gap-2 py-0.5">
-        {/* Left: Bulk Actions */}
-        <div className="flex items-center gap-1.5">
-          <select
-            value={bulkAction}
-            onChange={(e) => setBulkAction(e.target.value)}
-            className="px-2.5 py-1 bg-white border border-slate-300 rounded text-xs text-slate-700 font-normal focus:outline-none focus:border-[#2271b1]"
-          >
-            <option value="">Bulk Actions</option>
-            {activeTab !== 'trash' ? (
-              <>
-                <option value="publish">Mark Published</option>
-                <option value="draft">Move to Draft</option>
-                <option value="trash">Move to Trash</option>
-              </>
-            ) : (
-              <>
-                <option value="restore">Restore</option>
-                <option value="delete">Delete Permanently</option>
-              </>
-            )}
-          </select>
+        {/* Left: Bulk Actions & Per Page selector */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <select
+              value={bulkAction}
+              onChange={(e) => setBulkAction(e.target.value)}
+              className="px-2.5 py-1 bg-white border border-slate-300 rounded text-xs text-slate-700 font-normal focus:outline-none focus:border-[#2271b1]"
+            >
+              <option value="">Bulk Actions</option>
+              {activeTab !== 'trash' ? (
+                <>
+                  <option value="publish">Mark Published</option>
+                  <option value="draft">Move to Draft</option>
+                  <option value="trash">Move to Trash</option>
+                </>
+              ) : (
+                <>
+                  <option value="restore">Restore</option>
+                  <option value="delete">Delete Permanently</option>
+                </>
+              )}
+            </select>
 
-          <button
-            type="button"
-            onClick={handleBulkAction}
-            disabled={bulkLoading || selectedIds.length === 0}
-            className="px-2.5 py-1 bg-[#f6f7f7] hover:bg-slate-100 disabled:opacity-40 text-slate-700 border border-slate-300 rounded text-xs font-normal transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
-          >
-            {bulkLoading && <Loader2 size={11} className="animate-spin" />}
-            <span>Apply</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleBulkAction}
+              disabled={bulkLoading || selectedIds.length === 0}
+              className="px-2.5 py-1 bg-[#f6f7f7] hover:bg-slate-100 disabled:opacity-40 text-slate-700 border border-slate-300 rounded text-xs font-normal transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
+            >
+              {bulkLoading && <Loader2 size={11} className="animate-spin" />}
+              <span>Apply</span>
+            </button>
+          </div>
+
+          {/* Quick Per-Page Switcher */}
+          <div className="flex flex-wrap items-center gap-1 bg-slate-100 border border-slate-300 rounded px-1.5 py-0.5 text-xs text-slate-600">
+            <span className="text-[11px] font-medium text-slate-500">Per page:</span>
+            {ALLOWED_LIMITS.map((num) => (
+              <button
+                key={num}
+                type="button"
+                onClick={() => handleLimitChange(num)}
+                className={`px-1.5 py-0.5 rounded text-[11px] transition cursor-pointer ${
+                  limit === num
+                    ? 'bg-[#2271b1] text-white font-bold'
+                    : 'bg-white hover:bg-slate-200 text-slate-700 border border-slate-200'
+                }`}
+              >
+                {num}
+              </button>
+            ))}
+          </div>
+
+          {loading && questions.length > 0 && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2271b1]">
+              <Loader2 size={12} className="animate-spin" />
+              <span>Updating...</span>
+            </span>
+          )}
         </div>
 
         {/* Right: Dropdown Filters */}
@@ -510,7 +717,9 @@ export default function QuestionsListPage() {
             value={selectedSubject}
             onChange={(e) => {
               setSelectedSubject(e.target.value);
-              setPagination((prev) => ({ ...prev, page: 1 }));
+              setSelectedIds([]);
+              setLoading(true);
+              setPage(1);
             }}
             className="px-2.5 py-1 bg-white border border-slate-300 rounded text-xs text-slate-700 font-normal focus:outline-none focus:border-[#2271b1] max-w-[160px]"
           >
@@ -527,7 +736,9 @@ export default function QuestionsListPage() {
             value={selectedState}
             onChange={(e) => {
               setSelectedState(e.target.value);
-              setPagination((prev) => ({ ...prev, page: 1 }));
+              setSelectedIds([]);
+              setLoading(true);
+              setPage(1);
             }}
             className="px-2.5 py-1 bg-white border border-slate-300 rounded text-xs text-slate-700 font-normal focus:outline-none focus:border-[#2271b1] max-w-[150px]"
           >
@@ -544,7 +755,9 @@ export default function QuestionsListPage() {
             value={selectedMockSeries}
             onChange={(e) => {
               setSelectedMockSeries(e.target.value);
-              setPagination((prev) => ({ ...prev, page: 1 }));
+              setSelectedIds([]);
+              setLoading(true);
+              setPage(1);
             }}
             className="px-2.5 py-1 bg-white border border-slate-300 rounded text-xs text-slate-700 font-normal focus:outline-none focus:border-[#2271b1] max-w-[160px]"
           >
@@ -559,7 +772,7 @@ export default function QuestionsListPage() {
           {/* Filter Trigger Button */}
           <button
             type="button"
-            onClick={fetchQuestions}
+            onClick={() => triggerReload()}
             className="px-2.5 py-1 bg-[#f6f7f7] hover:bg-slate-100 text-slate-700 border border-slate-300 rounded text-xs font-normal transition-colors cursor-pointer shadow-2xs"
           >
             Filter
@@ -570,8 +783,12 @@ export default function QuestionsListPage() {
       {/* Questions Data Table */}
       <div className="bg-white border border-slate-300 rounded shadow-2xs overflow-hidden">
         {/* Mobile View: Touch-Friendly Question Cards */}
-        <div className="block md:hidden divide-y divide-slate-200">
-          {loading ? (
+        <div
+          className={`block md:hidden divide-y divide-slate-200 transition-opacity ${
+            loading && questions.length > 0 ? 'opacity-60 pointer-events-none' : ''
+          }`}
+        >
+          {loading && questions.length === 0 ? (
             <div className="py-10 text-center text-slate-400">
               <div className="flex items-center justify-center gap-2">
                 <Loader2 size={16} className="animate-spin text-[#2271b1]" />
@@ -616,6 +833,12 @@ export default function QuestionsListPage() {
                       )}
                       {/* Meta Tags: Answer, Subject, State */}
                       <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                        {q.ans_info_image && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            <ImageIcon size={10} className="text-indigo-600" />
+                            <span>Diagram</span>
+                          </span>
+                        )}
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                           <CheckCircle2 size={11} className="text-emerald-600" />
                           <span>Ans: {answerDisplay}</span>
@@ -745,8 +968,12 @@ export default function QuestionsListPage() {
               </tr>
             </thead>
 
-            <tbody className="divide-y divide-slate-200">
-              {loading ? (
+            <tbody
+              className={`divide-y divide-slate-200 transition-opacity ${
+                loading && questions.length > 0 ? 'opacity-60 pointer-events-none' : ''
+              }`}
+            >
+              {loading && questions.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-10 text-center text-slate-400">
                     <div className="flex items-center justify-center gap-2">
@@ -795,7 +1022,7 @@ export default function QuestionsListPage() {
 
                       {/* SQL ID */}
                       <td className="py-2 px-2 text-center font-mono text-[11px] text-slate-400 align-middle">
-                        {q.sql_id || (pagination.page - 1) * pagination.limit + idx + 1}
+                        {q.sql_id || (page - 1) * limit + idx + 1}
                       </td>
 
                       {/* Question Content */}
@@ -810,6 +1037,12 @@ export default function QuestionsListPage() {
                           >
                             💡 {q.ans_info.length > 45 ? `${q.ans_info.slice(0, 45).trim()}...` : q.ans_info}
                           </p>
+                        )}
+                        {q.ans_info_image && (
+                          <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            <ImageIcon size={10} className="text-indigo-600" />
+                            <span>Has Diagram</span>
+                          </span>
                         )}
                       </td>
 
@@ -940,35 +1173,124 @@ export default function QuestionsListPage() {
         </div>
 
         {/* Pagination Footer */}
-        <div className="p-2.5 bg-[#f6f7f7] border-t border-slate-300 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-600">
-          <div>
-            Showing page <strong className="text-slate-800">{pagination.page}</strong> of{' '}
-            <strong className="text-slate-800">{pagination.pages}</strong> ({pagination.total?.toLocaleString() || 0} total questions)
+        <div className="p-2.5 bg-[#f6f7f7] border-t border-slate-300 flex flex-col md:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+          {/* Showing info */}
+          <div className="flex items-center gap-2">
+            <span>
+              Showing{' '}
+              <strong className="text-slate-800">
+                {paginationMeta.total > 0 ? (page - 1) * limit + 1 : 0}
+              </strong>{' '}
+              to{' '}
+              <strong className="text-slate-800">
+                {Math.min(page * limit, paginationMeta.total || 0)}
+              </strong>{' '}
+              of{' '}
+              <strong className="text-slate-800">
+                {paginationMeta.total?.toLocaleString() || 0}
+              </strong>{' '}
+              questions
+            </span>
           </div>
 
-          {pagination.pages > 1 && (
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                disabled={pagination.page <= 1}
-                onClick={() => setPagination((prev) => ({ ...prev, page: Math.max(1, prev.page - 1) }))}
-                className="p-1 bg-white hover:bg-slate-100 disabled:opacity-40 rounded border border-slate-300 transition-colors text-slate-700 shadow-2xs cursor-pointer"
-              >
-                <ChevronLeft size={13} />
-              </button>
-              <span className="px-2 font-semibold text-slate-700 text-xs">{pagination.page}</span>
-              <button
-                type="button"
-                disabled={pagination.page >= pagination.pages}
-                onClick={() =>
-                  setPagination((prev) => ({ ...prev, page: Math.min(prev.pages, prev.page + 1) }))
-                }
-                className="p-1 bg-white hover:bg-slate-100 disabled:opacity-40 rounded border border-slate-300 transition-colors text-slate-700 shadow-2xs cursor-pointer"
-              >
-                <ChevronRight size={13} />
-              </button>
+          {/* Per Page Quick Switcher */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-slate-500 text-[11px] font-medium">Rows:</span>
+            <div className="flex flex-wrap items-center gap-1">
+              {ALLOWED_LIMITS.map((num) => (
+                <button
+                  key={num}
+                  type="button"
+                  onClick={() => handleLimitChange(num, { scrollTop: true })}
+                  className={`px-2 py-0.5 rounded text-xs transition cursor-pointer ${
+                    limit === num
+                      ? 'bg-[#2271b1] text-white font-bold shadow-2xs'
+                      : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-300'
+                  }`}
+                >
+                  {num}
+                </button>
+              ))}
             </div>
-          )}
+          </div>
+
+          {/* Page Controls & Jump To */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => handlePageChange(1, { scrollTop: true })}
+              title="First Page"
+              className="p-1 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed rounded border border-slate-300 transition-colors text-slate-700 shadow-2xs cursor-pointer"
+            >
+              <ChevronsLeft size={13} />
+            </button>
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => handlePageChange(page - 1, { scrollTop: true })}
+              title="Previous Page"
+              className="p-1 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed rounded border border-slate-300 transition-colors text-slate-700 shadow-2xs cursor-pointer"
+            >
+              <ChevronLeft size={13} />
+            </button>
+
+            <span className="px-1.5 text-slate-700 text-xs font-medium">
+              Page <strong className="text-slate-900">{page}</strong> of{' '}
+              <strong className="text-slate-900">{paginationMeta.pages}</strong>
+            </span>
+
+            <button
+              type="button"
+              disabled={page >= paginationMeta.pages}
+              onClick={() => handlePageChange(page + 1, { scrollTop: true })}
+              title="Next Page"
+              className="p-1 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed rounded border border-slate-300 transition-colors text-slate-700 shadow-2xs cursor-pointer"
+            >
+              <ChevronRight size={13} />
+            </button>
+            <button
+              type="button"
+              disabled={page >= paginationMeta.pages}
+              onClick={() => handlePageChange(paginationMeta.pages, { scrollTop: true })}
+              title="Last Page"
+              className="p-1 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed rounded border border-slate-300 transition-colors text-slate-700 shadow-2xs cursor-pointer"
+            >
+              <ChevronsRight size={13} />
+            </button>
+
+            {/* Jump To Page Input */}
+            {paginationMeta.pages > 1 && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const p = parseInt(jumpPageInput, 10);
+                  if (p >= 1 && p <= paginationMeta.pages) {
+                    handlePageChange(p, { scrollTop: true });
+                    setJumpPageInput('');
+                  }
+                }}
+                className="flex items-center gap-1 ml-2"
+              >
+                <span className="text-[11px] text-slate-400">Page:</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={paginationMeta.pages}
+                  value={jumpPageInput}
+                  onChange={(e) => setJumpPageInput(e.target.value)}
+                  placeholder={String(page)}
+                  className="w-14 px-1.5 py-0.5 bg-white border border-slate-300 rounded text-xs text-center text-slate-800 focus:outline-none focus:border-[#2271b1]"
+                />
+                <button
+                  type="submit"
+                  className="px-2 py-0.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded text-[11px] font-medium cursor-pointer transition-colors"
+                >
+                  Go
+                </button>
+              </form>
+            )}
+          </div>
         </div>
       </div>
 
@@ -977,7 +1299,7 @@ export default function QuestionsListPage() {
         isOpen={excelModalOpen}
         onClose={() => setExcelModalOpen(false)}
         onSuccess={() => {
-          fetchQuestions();
+          triggerReload();
         }}
       />
 
@@ -997,5 +1319,13 @@ export default function QuestionsListPage() {
         confirmText={activeTab === 'trash' ? 'Delete Permanently' : 'Move to Trash'}
       />
     </div>
+  );
+}
+
+export default function QuestionsListPage() {
+  return (
+    <Suspense fallback={<AdminLoader text="Loading Questions..." minHeight="min-h-[300px]" />}>
+      <QuestionsListContent />
+    </Suspense>
   );
 }

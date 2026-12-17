@@ -527,7 +527,7 @@ export default function MockTestSeriesForm({ initialData = null, isEdit = false 
           }`}
         >
           <span
-            className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-extrabold ${
+            className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
               currentStep === 1 ? 'bg-[#2271b1] text-white' : 'bg-slate-200 text-slate-700'
             }`}
           >
@@ -546,7 +546,7 @@ export default function MockTestSeriesForm({ initialData = null, isEdit = false 
           }`}
         >
           <span
-            className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-extrabold ${
+            className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
               currentStep === 2 ? 'bg-[#2271b1] text-white' : 'bg-slate-200 text-slate-700'
             }`}
           >
@@ -1111,7 +1111,7 @@ export default function MockTestSeriesForm({ initialData = null, isEdit = false 
 
                         {/* Price & Validity */}
                         <div>
-                          <div className="flex items-baseline gap-1 text-slate-900 font-extrabold">
+                          <div className="flex items-baseline gap-1 text-slate-900 font-bold">
                             <span className="text-2xl sm:text-3xl">
                               {isFree ? 'FREE' : `₹${plan.price}`}
                             </span>

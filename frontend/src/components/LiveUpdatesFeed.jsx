@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import gsap from 'gsap';
 import Link from 'next/link';
 import { Briefcase, Award, BarChart3, ArrowUpRight } from 'lucide-react';
 import { getImageUrl } from '@/utils/image';
 import { API_BASE } from '@/utils/api';
+import DynamicAdSlot from '@/components/DynamicAdSlot';
 
 const SUBJECT_MCQS = [
   { name: 'Maths', prefix: 'Math', accent: 's', image: '/maths.png', href: '/mathematics/mcq-questions' },
@@ -33,9 +34,28 @@ export default function LiveUpdatesFeed() {
   const [loading, setLoading] = useState(true);
   const feedRef = useRef(null);
 
+  const fetchJobsData = useCallback(async () => {
+    try {
+      setLoading(true);
+      const res = await fetch(`${API_BASE}/jobs?limit=18&status=publish`, {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+      });
+      const data = await res.json();
+      if (data.success && data.data) {
+        setJobs(data.data.slice(0, 9));
+        setAllJobs(data.data.slice(0, 12));
+      }
+    } catch (err) {
+      console.error('Error loading live jobs feed:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     fetchJobsData();
-  }, []);
+  }, [fetchJobsData]);
 
   useEffect(() => {
     if (!loading && allJobs.length > 0) {
@@ -104,22 +124,6 @@ export default function LiveUpdatesFeed() {
     return () => mcqObserver.disconnect();
   }, []);
 
-  const fetchJobsData = async () => {
-    try {
-      setLoading(true);
-      const res = await fetch(`${API_BASE}/jobs?limit=18`);
-      const data = await res.json();
-      if (data.success && data.data) {
-        setJobs(data.data.slice(0, 9));
-        setAllJobs(data.data.slice(0, 12));
-      }
-    } catch (err) {
-      console.error('Error loading live jobs feed:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const formatShortDate = (dateStr) => {
     if (!dateStr) return 'Sep 10, 2026';
     try {
@@ -131,32 +135,34 @@ export default function LiveUpdatesFeed() {
   };
 
   return (
-    <section ref={feedRef} id="updates" className="pt-8 pb-4 bg-white relative">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+    <section ref={feedRef} id="updates" className="pt-4 sm:pt-7 pb-4 bg-white relative">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 space-y-5 sm:space-y-8">
 
         {/* ==================================================== */}
-        {/* LEADERBOARD AD BANNER 1 */}
+        {/* LEADERBOARD AD BANNER 1 (Dynamic with Static Fallback) */}
         {/* ==================================================== */}
-        <div className="w-full bg-gradient-to-r from-purple-900 via-indigo-900 to-slate-900 text-white rounded-lg p-5 flex flex-col md:flex-row items-center justify-between gap-4 shadow-md border border-purple-800">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 bg-amber-400 text-slate-900 rounded-full flex items-center justify-center font-black text-xl shadow shrink-0">
-              AG
+        <DynamicAdSlot slotKey="home_leaderboard" dimensions="1200 x 120 (Max 1376px)" minHeight="120px">
+          <div className="w-full min-h-[120px] bg-gradient-to-r from-purple-900 via-indigo-900 to-slate-900 text-white rounded-lg p-5 flex flex-col md:flex-row items-center justify-between gap-4 shadow-md border border-purple-800">
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 bg-amber-400 text-slate-900 rounded-full flex items-center justify-center font-black text-xl shadow shrink-0">
+                AG
+              </div>
+              <div>
+                <div className="text-xs font-bold text-amber-300 tracking-wider uppercase">www.addressguru.in</div>
+                <h4 className="text-base sm:text-xl font-bold tracking-tight">FREE Classified INDIA — POST FREE AD</h4>
+                <p className="text-xs text-purple-200">Search Just One Click Away. Post your business, education & job ads free online.</p>
+              </div>
             </div>
-            <div>
-              <div className="text-xs font-bold text-amber-300 tracking-wider uppercase">www.addressguru.in</div>
-              <h4 className="text-base sm:text-xl font-extrabold tracking-tight">FREE Classified INDIA — POST FREE AD</h4>
-              <p className="text-xs text-purple-200">Search Just One Click Away. Post your business, education & job ads free online.</p>
-            </div>
+            <a
+              href="https://www.addressguru.in"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs px-6 py-2.5 rounded-full uppercase tracking-wider transition shrink-0 shadow no-underline"
+            >
+              Post Free Ad
+            </a>
           </div>
-          <a
-            href="https://www.addressguru.in"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs px-6 py-2.5 rounded-full uppercase tracking-wider transition shrink-0 shadow no-underline"
-          >
-            Post Free Ad
-          </a>
-        </div>
+        </DynamicAdSlot>
 
         {/* ==================================================== */}
         {/* SECTION 2: Latest Sarkaari Naukri (Govt. Jobs) 2026 */}
@@ -219,9 +225,9 @@ export default function LiveUpdatesFeed() {
         {/* ==================================================== */}
         {/* LEADERBOARD AD BANNER 2 */}
         {/* ==================================================== */}
-        <div className="w-full bg-[#e7f9ee] border border-[#a3e6be] rounded-xl border-dashed p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 text-center sm:text-left overflow-hidden">
+        {/* <div className="w-full bg-[#e7f9ee] border border-[#a3e6be] rounded-xl border-dashed p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 text-center sm:text-left overflow-hidden">
           <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3">
-            <span className="bg-emerald-600 text-white font-extrabold text-[10px] sm:text-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded shrink-0">SPONSORED</span>
+            <span className="bg-emerald-600 text-white font-bold text-[10px] sm:text-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded shrink-0">SPONSORED</span>
             <div>
               <h4 className="font-bold text-slate-900 text-xs sm:text-base">BOOK A HELICOPTER IN GREECE</h4>
               <p className="text-[11px] sm:text-xs text-slate-600">Luxury charters & private flight tours available online across Greek Islands.</p>
@@ -230,7 +236,7 @@ export default function LiveUpdatesFeed() {
           <button className="bg-black hover:bg-zinc-800 text-white text-xs font-bold px-4 sm:px-5 py-1.5 sm:py-2 rounded-lg transition uppercase shrink-0 cursor-pointer">
             Book Now
           </button>
-        </div>
+        </div> */}
 
         {/* ==================================================== */}
         {/* SECTION 3: Subject Wise MCQ General Knowledge */}
@@ -238,7 +244,7 @@ export default function LiveUpdatesFeed() {
         <div id="subject-mcqs-container" className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-xs">
 
           <div className="text-center space-y-1.5 mb-8">
-            <h3 className="text-2xl sm:text-3xl font-extrabold text-[#1a4a75] tracking-tight">
+            <h3 className="text-2xl sm:text-3xl font-bold text-[#1a4a75] tracking-tight">
               Subject Wise MCQ General Knowledge
             </h3>
             <p className="text-xs sm:text-sm text-slate-500 font-medium">

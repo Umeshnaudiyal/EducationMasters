@@ -33,6 +33,7 @@ import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { BACKEND_URL } from '@/utils/api';
 import { getImageUrl } from '@/utils/image';
+import { resolveLeaderboardItemMetrics } from '@/utils/leaderboard';
 
 function CandidateAvatar({ src, name, rank, isUser, size = 'md' }) {
   const [imgError, setImgError] = useState(false);
@@ -106,52 +107,88 @@ function LeaderboardInner() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('rank'); // 'rank' | 'score' | 'accuracy' | 'time'
 
-  // Fetch Leaderboard Data (Test specific or Global)
-  const fetchLeaderboardData = async () => {
-    try {
-      setLoading(true);
-      setError(null);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const userEmail = session?.user?.email || '';
+  const userId = session?.user?.id || session?.user?._id || '';
 
-      const params = new URLSearchParams();
-      if (session?.user?.email) params.append('email', session.user.email);
-      if (session?.user?.id || session?.user?._id) params.append('userId', session.user.id || session.user._id);
-      if (selectedMedium) params.append('language', selectedMedium);
-
-      let url = '';
-      if (activeTestId) {
-        url = `${BACKEND_URL}/apis/v1/mock-tests/${activeTestId}/leaderboard?${params.toString()}`;
-      } else {
-        if (selectedSeries !== 'all') params.append('seriesId', selectedSeries);
-        if (selectedPeriod !== 'all') params.append('period', selectedPeriod);
-        url = `${BACKEND_URL}/apis/v1/mock-tests/leaderboard/global?${params.toString()}`;
-      }
-
-      const res = await fetch(url);
-      const json = await res.json();
-
-      if (json.success && json.data) {
-        setData(json.data);
-      } else {
-        setError(json.message || 'Failed to load leaderboard data.');
-      }
-    } catch (err) {
-      console.error('Fetch leaderboard error:', err);
-      setError('Unable to load leaderboard. Please check your network connection.');
-    } finally {
-      setLoading(false);
-    }
+  const handleRefresh = () => {
+    setLoading(true);
+    setError(null);
+    setRefreshNonce((n) => n + 1);
   };
 
+  // Fetch Leaderboard Data (Test specific or Global)
   useEffect(() => {
-    fetchLeaderboardData();
-  }, [session?.user?.email, activeTestId, selectedSeries, selectedMedium, selectedPeriod]);
+    let cancelled = false;
 
-  const leaderboardList = data?.leaderboard || [];
+    const loadLeaderboard = async () => {
+      try {
+        setLoading(true);
+        setError(null);
+
+        const params = new URLSearchParams();
+        if (userEmail) params.append('email', userEmail);
+        if (userId) params.append('userId', userId);
+        if (selectedMedium) params.append('language', selectedMedium);
+
+        let url = '';
+        if (activeTestId) {
+          url = `${BACKEND_URL}/apis/v1/mock-tests/${activeTestId}/leaderboard?${params.toString()}`;
+        } else {
+          if (selectedSeries !== 'all') params.append('seriesId', selectedSeries);
+          if (selectedPeriod !== 'all') params.append('period', selectedPeriod);
+          url = `${BACKEND_URL}/apis/v1/mock-tests/leaderboard/global?${params.toString()}`;
+        }
+
+        const res = await fetch(url);
+        const json = await res.json();
+        if (cancelled) return;
+
+        if (json.success && json.data) {
+          setData(json.data);
+        } else {
+          setError(json.message || 'Failed to load leaderboard data.');
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Fetch leaderboard error:', err);
+          setError('Unable to load leaderboard. Please check your network connection.');
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    const timer = setTimeout(() => {
+      loadLeaderboard();
+    }, 0);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [userEmail, userId, activeTestId, selectedSeries, selectedMedium, selectedPeriod, refreshNonce]);
+
+  const leaderboardList = useMemo(() => data?.leaderboard || [], [data]);
   const seriesList = data?.series_list || [];
   const testInfo = data?.test || null;
   const stats = data?.stats || {};
   const totalParticipants = data?.total_participants || stats?.total_participants || (leaderboardList.length > 0 ? leaderboardList.length : 1240);
   const maxScore = stats?.max_score || testInfo?.total_marks || (leaderboardList[0]?.max_score) || 100;
+
+  const getItemMetrics = (item) =>
+    resolveLeaderboardItemMetrics(item, {
+      fallbackMax: maxScore,
+      allowFallbackMax: Boolean(activeTestId),
+      defaultLanguage: selectedMedium,
+    });
+  const topperMetrics = leaderboardList[0] ? getItemMetrics(leaderboardList[0]) : null;
+  const heroTopScore =
+    stats.highest_score !== undefined ? stats.highest_score : (topperMetrics ? topperMetrics.score : maxScore);
+  const heroTopMax = activeTestId ? maxScore : topperMetrics?.maxScore;
+  const hasValidHeroMax = Boolean(heroTopMax && Number(heroTopScore) <= Number(heroTopMax));
 
   // Process and Filter Rankings strictly by Hindi / English
   const processedRankings = useMemo(() => {
@@ -179,16 +216,18 @@ function LeaderboardInner() {
 
   // Current logged in candidate item in processed list
   const currentUserItem = useMemo(() => {
+    const userEmail = session?.user?.email;
+    const userId = session?.user?.id;
     return (
       processedRankings.find(
         (item) =>
           item.is_current_user ||
-          (session?.user?.email &&
-            (item.email === session.user.email || item.user_email === session.user.email)) ||
-          (session?.user?.id && (item.user_id === session.user.id || item.userId === session.user.id))
+          (userEmail &&
+            (item.email === userEmail || item.user_email === userEmail)) ||
+          (userId && (item.user_id === userId || item.userId === userId))
       ) || null
     );
-  }, [processedRankings, session?.user]);
+  }, [processedRankings, session]);
 
   // Helper to format seconds into MM:SS or HH:MM
   const formatTime = (secs) => {
@@ -259,7 +298,7 @@ function LeaderboardInner() {
                   <h1 className="text-xl sm:text-2xl lg:text-3xl font-black text-white tracking-tight flex items-center gap-2 flex-wrap leading-tight">
                     <span>{activeTestId && testInfo ? testInfo.title : 'All-India Mock Test Leaderboard'}</span>
                     {activeTestId && (
-                      <span className="text-[10px] sm:text-xs px-2 sm:px-2.5 py-0.5 bg-amber-400/20 text-amber-300 border border-amber-400/40 font-extrabold rounded-full">
+                      <span className="text-[10px] sm:text-xs px-2 sm:px-2.5 py-0.5 bg-amber-400/20 text-amber-300 border border-amber-400/40 font-bold rounded-full">
                         Test Specific
                       </span>
                     )}
@@ -285,7 +324,7 @@ function LeaderboardInner() {
 
               <button
                 type="button"
-                onClick={fetchLeaderboardData}
+                onClick={handleRefresh}
                 disabled={loading}
                 className="px-3 sm:px-3.5 py-1.5 sm:py-2 bg-white/10 hover:bg-white/20 text-slate-200 border border-white/15 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
                 title="Refresh Leaderboard"
@@ -304,7 +343,7 @@ function LeaderboardInner() {
               </div>
               <div className="min-w-0">
                 <span className="text-[10px] text-slate-400 font-semibold block leading-none">Aspirants</span>
-                <strong className="text-white text-xs font-extrabold">{totalParticipants.toLocaleString()}+</strong>
+                <strong className="text-white text-xs font-bold">{totalParticipants.toLocaleString()}+</strong>
               </div>
             </div>
 
@@ -314,8 +353,8 @@ function LeaderboardInner() {
               </div>
               <div className="min-w-0">
                 <span className="text-[10px] text-slate-400 font-semibold block leading-none">Top Score</span>
-                <strong className="text-amber-300 text-xs font-extrabold truncate block">
-                  {stats.highest_score !== undefined ? stats.highest_score : (leaderboardList[0]?.score || leaderboardList[0]?.total_score || maxScore)} {activeTestId ? `/${maxScore}` : 'pts'}
+                <strong className="text-amber-300 text-xs font-bold truncate block">
+                  {heroTopScore} {hasValidHeroMax ? `/${heroTopMax}` : 'pts'}
                 </strong>
               </div>
             </div>
@@ -326,7 +365,7 @@ function LeaderboardInner() {
               </div>
               <div className="min-w-0">
                 <span className="text-[10px] text-slate-400 font-semibold block leading-none">Avg Accuracy</span>
-                <strong className="text-emerald-300 text-xs font-extrabold">{stats.average_accuracy || 93.8}%</strong>
+                <strong className="text-emerald-300 text-xs font-bold">{stats.average_accuracy || 93.8}%</strong>
               </div>
             </div>
 
@@ -336,7 +375,7 @@ function LeaderboardInner() {
               </div>
               <div className="min-w-0">
                 <span className="text-[10px] text-slate-400 font-semibold block leading-none">Duration</span>
-                <strong className="text-purple-200 text-xs font-extrabold">{testInfo?.duration_minutes ? `${testInfo.duration_minutes} mins` : '20 mins'}</strong>
+                <strong className="text-purple-200 text-xs font-bold">{testInfo?.duration_minutes ? `${testInfo.duration_minutes} mins` : '20 mins'}</strong>
               </div>
             </div>
           </div>
@@ -349,7 +388,7 @@ function LeaderboardInner() {
             </div>
             <div className="flex items-center gap-2">
               <Trophy size={14} className="text-amber-400" />
-              <span>Highest Score: <strong className="text-amber-400 font-bold">{stats.highest_score !== undefined ? stats.highest_score : (leaderboardList[0]?.score || leaderboardList[0]?.total_score || maxScore)} {activeTestId ? `/${maxScore} marks` : 'pts'}</strong></span>
+              <span>Highest Score: <strong className="text-amber-400 font-bold">{heroTopScore} {hasValidHeroMax ? (activeTestId ? `/${heroTopMax} marks` : `/${heroTopMax} pts`) : 'pts'}</strong></span>
             </div>
             <div className="flex items-center gap-2">
               <TrendingUp size={14} className="text-emerald-400" />
@@ -479,7 +518,7 @@ function LeaderboardInner() {
               <p className="text-xs sm:text-sm font-bold text-rose-600">{error}</p>
               <button
                 type="button"
-                onClick={fetchLeaderboardData}
+                onClick={handleRefresh}
                 className="px-4 py-2 bg-[#2271b1] text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer"
               >
                 Try Again
@@ -520,7 +559,7 @@ function LeaderboardInner() {
                         <span className="text-[11px] font-bold text-slate-200 truncate w-full px-1">
                           {processedRankings[1]?.user_name}
                         </span>
-                        <span className="text-[10px] font-extrabold text-cyan-300">
+                        <span className="text-[10px] font-bold text-cyan-300">
                           {processedRankings[1]?.score !== undefined ? processedRankings[1]?.score : processedRankings[1]?.total_score} pts
                         </span>
                         <div className="w-full h-10 mt-1.5 bg-gradient-to-t from-slate-700/80 to-slate-600/50 rounded-t-xl border-t border-slate-400/50 flex items-center justify-center">
@@ -570,7 +609,7 @@ function LeaderboardInner() {
                         <span className="text-[11px] font-bold text-slate-200 truncate w-full px-1">
                           {processedRankings[2]?.user_name}
                         </span>
-                        <span className="text-[10px] font-extrabold text-cyan-300">
+                        <span className="text-[10px] font-bold text-cyan-300">
                           {processedRankings[2]?.score !== undefined ? processedRankings[2]?.score : processedRankings[2]?.total_score} pts
                         </span>
                         <div className="w-full h-8 mt-1.5 bg-gradient-to-t from-amber-900/60 to-amber-800/40 rounded-t-xl border-t border-amber-600/50 flex items-center justify-center">
@@ -586,11 +625,13 @@ function LeaderboardInner() {
                   {processedRankings.map((item, index) => {
                     const isUser = item.is_current_user || (currentUserItem && item === currentUserItem);
                     const rankNum = item.rank || index + 1;
-                    const itemScore = item.score !== undefined ? item.score : item.total_score;
-                    const itemMax = item.max_score || maxScore;
-                    const itemAcc = item.accuracy !== undefined ? item.accuracy : item.avg_accuracy || 92;
-                    const itemTime = item.time_spent_seconds || item.total_time_spent || 0;
-                    const itemLang = item.language || (index % 2 === 0 ? 'English' : 'Hindi');
+                    const {
+                      score: itemScore,
+                      maxScore: itemMax,
+                      accuracy: itemAcc,
+                      timeSpent: itemTime,
+                      language: itemLang,
+                    } = getItemMetrics(item);
 
                     return (
                       <div
@@ -627,7 +668,7 @@ function LeaderboardInner() {
                                   🥉 #3
                                 </span>
                               ) : (
-                                <span className="font-extrabold text-slate-600 px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px]">
+                                <span className="font-bold text-slate-600 px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px]">
                                   #{rankNum}
                                 </span>
                               )}
@@ -644,11 +685,11 @@ function LeaderboardInner() {
                             {/* Candidate Name & ID */}
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
-                                <span className="font-extrabold text-slate-900 text-xs sm:text-sm truncate">
+                                <span className="font-bold text-slate-900 text-xs sm:text-sm truncate">
                                   {item.user_name}
                                 </span>
                                 {isUser && (
-                                  <span className="px-1.5 py-0.2 bg-blue-600 text-white font-extrabold text-[9px] rounded uppercase shadow-2xs">
+                                  <span className="px-1.5 py-0.2 bg-blue-600 text-white font-bold text-[9px] rounded uppercase shadow-2xs">
                                     YOU
                                   </span>
                                 )}
@@ -681,7 +722,7 @@ function LeaderboardInner() {
                           <div className="bg-slate-50/90 rounded-xl p-1.5 border border-slate-100">
                             <span className="text-[9.5px] text-slate-400 font-semibold block uppercase tracking-wider">Score</span>
                             <span className="text-xs font-black text-blue-600">
-                              {itemScore} <span className="text-[9px] text-slate-400 font-normal">/{itemMax}</span>
+                              {itemScore} <span className="text-[9px] text-slate-400 font-normal">{itemMax ? `/${itemMax}` : 'pts'}</span>
                             </span>
                           </div>
 
@@ -725,11 +766,13 @@ function LeaderboardInner() {
                     {processedRankings.map((item, index) => {
                       const isUser = item.is_current_user || (currentUserItem && item === currentUserItem);
                       const rankNum = item.rank || index + 1;
-                      const itemScore = item.score !== undefined ? item.score : item.total_score;
-                      const itemMax = item.max_score || maxScore;
-                      const itemAcc = item.accuracy !== undefined ? item.accuracy : item.avg_accuracy || 92;
-                      const itemTime = item.time_spent_seconds || item.total_time_spent || 0;
-                      const itemLang = item.language || (index % 2 === 0 ? 'English' : 'Hindi');
+                      const {
+                        score: itemScore,
+                        maxScore: itemMax,
+                        accuracy: itemAcc,
+                        timeSpent: itemTime,
+                        language: itemLang,
+                      } = getItemMetrics(item);
 
                       return (
                         <tr
@@ -783,7 +826,7 @@ function LeaderboardInner() {
                                     {item.user_name}
                                   </span>
                                   {isUser && (
-                                    <span className="px-1.5 py-0.2 bg-blue-600 text-white font-extrabold text-[9.5px] rounded uppercase shadow-2xs">
+                                    <span className="px-1.5 py-0.2 bg-blue-600 text-white font-bold text-[9.5px] rounded uppercase shadow-2xs">
                                       YOU
                                     </span>
                                   )}
@@ -816,13 +859,13 @@ function LeaderboardInner() {
                           {/* 4. Score */}
                           <td className="py-3.5 px-4 sm:px-6 text-right font-black text-slate-900">
                             <span className="text-sm sm:text-base text-[#2271b1]">{itemScore}</span>
-                            <span className="text-xs text-slate-400 font-normal"> / {itemMax} pts</span>
+                            <span className="text-xs text-slate-400 font-normal">{itemMax ? ` / ${itemMax} pts` : ' pts'}</span>
                           </td>
 
                           {/* 5. Accuracy */}
                           <td className="py-3.5 px-4 sm:px-6 text-right">
                             <div className="inline-flex flex-col items-end">
-                              <span className="font-extrabold text-emerald-700">{itemAcc}%</span>
+                              <span className="font-bold text-emerald-700">{itemAcc}%</span>
                               <div className="w-16 h-1.5 bg-slate-200 rounded-full overflow-hidden mt-0.5">
                                 <div
                                   className="h-full bg-emerald-500 rounded-full"
@@ -907,10 +950,13 @@ function LeaderboardInner() {
           <div className="flex items-center gap-2 shrink-0">
             <div className="text-right">
               <span className="text-xs font-black text-cyan-300 block">
-                {currentUserItem.score !== undefined ? currentUserItem.score : currentUserItem.total_score} /{maxScore}
+                {(() => {
+                  const m = getItemMetrics(currentUserItem);
+                  return m.maxScore ? `${m.score} /${m.maxScore}` : `${m.score} pts`;
+                })()}
               </span>
               <span className="text-[9.5px] text-emerald-400 font-bold">
-                {currentUserItem.accuracy !== undefined ? currentUserItem.accuracy : currentUserItem.avg_accuracy || 92}% Acc
+                {getItemMetrics(currentUserItem).accuracy}% Acc
               </span>
             </div>
           </div>

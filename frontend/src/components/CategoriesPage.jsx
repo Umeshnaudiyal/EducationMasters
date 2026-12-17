@@ -6,6 +6,8 @@ import Header from '@/components/Header';
 import LiveTicker from '@/components/LiveTicker';
 import Footer from '@/components/Footer';
 import { getImageUrl } from '@/utils/image';
+import DynamicAdSlot from '@/components/DynamicAdSlot';
+import SidebarTopSquareAd from '@/components/SidebarTopSquareAd';
 import {
   Search,
   FolderTree,
@@ -136,7 +138,10 @@ export default function CategoriesPage() {
     const fetchCategories = async () => {
       try {
         setLoading(true);
-        const res = await fetch(`${API_BASE}/categories?all=true`);
+        const res = await fetch(`${API_BASE}/categories?all=true`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+        });
         const json = await res.json();
 
         if (json.success && Array.isArray(json.data) && json.data.length > 0) {
@@ -185,7 +190,10 @@ export default function CategoriesPage() {
 
     const fetchSidebarJobs = async () => {
       try {
-        const res = await fetch(`${API_BASE}/jobs/expiring-soon?limit=6`);
+        const res = await fetch(`${API_BASE}/jobs/expiring-soon?limit=6`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+        });
         const json = await res.json();
         if (json.success && Array.isArray(json.data) && json.data.length > 0) {
           const mapped = json.data.map((item, idx) => ({
@@ -206,7 +214,10 @@ export default function CategoriesPage() {
           }));
           setExpiringJobs(mapped);
         } else {
-          const fbRes = await fetch(`${API_BASE}/jobs?status=publish&limit=6`);
+          const fbRes = await fetch(`${API_BASE}/jobs?status=publish&limit=6`, {
+            cache: 'no-store',
+            headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+          });
           const fbJson = await fbRes.json();
           if (fbJson.success && Array.isArray(fbJson.data) && fbJson.data.length > 0) {
             const mapped = fbJson.data.map((item, idx) => ({
@@ -296,38 +307,33 @@ export default function CategoriesPage() {
           {/* ================= LEFT SKYSCRAPER AD CONTAINER ================= */}
           {showLeftAd && (
             <aside className="hidden xl:block xl:col-span-2 sticky top-20 self-start z-10">
-              <div className="w-[160px] mx-auto bg-slate-900 text-white rounded overflow-hidden shadow-sm relative group">
-                <button
-                  onClick={() => setShowLeftAd(false)}
-                  className="absolute top-1 right-1 text-slate-400 hover:text-white z-10 bg-black/40 p-0.5 rounded cursor-pointer"
-                  title="Close Ad"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-                <div className="p-3 text-center border-b border-slate-800">
-                  <span className="text-[10px] uppercase font-bold tracking-widest text-emerald-400">
-                    Sponsored Ad
-                  </span>
-                </div>
-                <div className="p-4 space-y-3 text-center">
-                  <p className="text-xs font-semibold leading-snug text-slate-100">
-                    Latest Government Exam & Career Updates 2026
-                  </p>
-                  <div className="w-full h-44 bg-gradient-to-b from-blue-950 to-slate-900 rounded flex items-center justify-center border border-blue-900/50 p-2">
-                    <span className="text-[11px] text-blue-200 font-medium leading-tight">
-                      100% Verified Job Alerts & Preparation
+              <DynamicAdSlot slotKey="categories_left_skyscraper" dimensions="160 x 400" minHeight="400px" className="w-[160px] h-[400px] mx-auto">
+                <div className="w-[160px] h-[400px] mx-auto bg-slate-900 text-white rounded overflow-hidden shadow-sm relative group flex flex-col justify-between">
+                  <div className="p-2.5 text-center border-b border-slate-800">
+                    <span className="text-[10px] uppercase font-bold tracking-widest text-emerald-400">
+                      Sponsored Ad
                     </span>
                   </div>
-                  <a
-                    href="https://educationmasters.in"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="block bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs py-2 px-2 rounded transition"
-                  >
-                    Explore Updates
-                  </a>
+                  <div className="p-3 flex-1 flex flex-col justify-between text-center">
+                    <p className="text-xs font-semibold leading-snug text-slate-100">
+                      Latest Government Exam &amp; Career Updates 2026
+                    </p>
+                    <div className="w-full flex-1 my-3 bg-gradient-to-b from-blue-950 to-slate-900 rounded flex items-center justify-center border border-blue-900/50 p-2.5">
+                      <span className="text-[11px] text-blue-200 font-medium leading-tight">
+                        100% Verified Job Alerts &amp; Preparation
+                      </span>
+                    </div>
+                    <a
+                      href="https://educationmasters.in"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs py-2 px-2 rounded transition"
+                    >
+                      Explore Updates
+                    </a>
+                  </div>
                 </div>
-              </div>
+              </DynamicAdSlot>
             </aside>
           )}
 
@@ -345,7 +351,7 @@ export default function CategoriesPage() {
             {/* Page Header */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
               <div>
-                <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
                   Categories
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
@@ -531,7 +537,10 @@ export default function CategoriesPage() {
           </section>
 
           {/* ================= RIGHT SIDEBAR WIDGET ================= */}
-          <aside className="col-span-1 lg:col-span-4 xl:col-span-3 lg:sticky lg:top-20 self-start z-10 space-y-4 max-h-none lg:max-h-[calc(100vh-5.5rem)] overflow-visible lg:overflow-y-auto mt-6 lg:mt-0">
+          <aside className="col-span-1 lg:col-span-4 xl:col-span-3 lg:sticky lg:top-20 self-start z-10 space-y-4 mt-6 lg:mt-0">
+            {/* Top Right Square Ad Space */}
+            <SidebarTopSquareAd />
+
             <div className="bg-[#f8f9fa] border border-slate-200 rounded-lg p-3.5 shadow-2xs">
               {/* Tab Header - 2 Equal 50% Tabs */}
               <div className="flex border-b border-slate-200 -mx-3.5 -mt-3.5 mb-3.5 bg-[#e9ecef]/50 rounded-t-lg overflow-hidden">

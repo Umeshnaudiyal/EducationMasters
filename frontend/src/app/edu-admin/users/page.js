@@ -23,6 +23,9 @@ import AdminLoader from '@/components/admin/AdminLoader';
 import DeleteConfirmModal from '@/components/admin/DeleteConfirmModal';
 import { toast } from '@/context/ToastContext';
 import { BACKEND_URL } from '@/utils/api';
+import { getAuthToken } from '@/utils/auth';
+import { formatDate } from '@/utils/date';
+import { getImageUrl } from '@/utils/image';
 const PAGE_SIZE = 10;
 
 function getPaginationItems(current, total) {
@@ -45,9 +48,7 @@ function UserAvatarThumbnail({ user }) {
 
   let fullUrl = null;
   if (user?.image && !imgError) {
-    fullUrl = user.image.startsWith('http')
-      ? user.image
-      : `https://educationmasters.in/${user.image.startsWith('/') ? user.image.slice(1) : user.image}`;
+    fullUrl = getImageUrl(user.image, null);
   }
 
   if (fullUrl && !imgError) {
@@ -125,9 +126,10 @@ export default function UsersManagementPage() {
   };
 
   const getAuthHeaders = () => {
+    const token = getAuthToken(session);
     const headers = { 'Content-Type': 'application/json' };
-    if (session?.user?.accessToken) {
-      headers['Authorization'] = `Bearer ${session.user.accessToken}`;
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
     }
     if (session?.user?.id) {
       headers['x-user-id'] = session.user.id;
@@ -149,9 +151,10 @@ export default function UsersManagementPage() {
         role: activeTab,
       });
 
+      const token = getAuthToken(session);
       const headers = {};
-      if (session?.user?.accessToken) {
-        headers['Authorization'] = `Bearer ${session.user.accessToken}`;
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
       }
       if (session?.user?.id) {
         headers['x-user-id'] = session.user.id;
@@ -172,6 +175,10 @@ export default function UsersManagementPage() {
         }
       } else if (res.status === 403 || res.status === 401) {
         showToast(data.message || 'Access denied: Admin privileges required', 'error');
+        if (res.status === 401 && typeof window !== 'undefined') {
+          localStorage.removeItem('token');
+          localStorage.removeItem('accessToken');
+        }
       }
     } catch (err) {
       console.error('Error fetching users:', err);
@@ -531,6 +538,12 @@ export default function UsersManagementPage() {
           <Plus size={13} />
           <span>Add New</span>
         </Link>
+        <Link
+          href="/edu-admin/users/registered"
+          className="px-2.5 py-1 text-xs font-semibold text-slate-700 border border-slate-300 rounded hover:bg-slate-50 hover:text-[#2271b1] transition-colors flex items-center gap-1.5 bg-white shadow-2xs"
+        >
+          <span>Registered Users</span>
+        </Link>
       </div>
 
       {/* Status Filter Counts Tabs (Matching Screenshot #1) */}
@@ -544,9 +557,8 @@ export default function UsersManagementPage() {
                   setActiveTab(tab.key);
                   setPage(1);
                 }}
-                className={`hover:text-[#2271b1] transition-colors flex items-center gap-1 whitespace-nowrap ${
-                  isActive ? 'text-[#2271b1] font-bold' : 'text-slate-600'
-                }`}
+                className={`hover:text-[#2271b1] transition-colors flex items-center gap-1 whitespace-nowrap ${isActive ? 'text-[#2271b1] font-bold' : 'text-slate-600'
+                  }`}
               >
                 <span>{tab.label}</span>
                 <span className="text-slate-400 font-normal">({tab.count})</span>
@@ -608,7 +620,7 @@ export default function UsersManagementPage() {
 
       {/* Users Container: Mobile Cards (block md:hidden) + Desktop Table (hidden md:block) */}
       <div className="bg-white border border-slate-200 rounded shadow-2xs overflow-hidden">
-        
+
         {/* Mobile View: Touch-Friendly User Cards */}
         <div className="block md:hidden divide-y divide-slate-100">
           {loading ? (
@@ -631,9 +643,8 @@ export default function UsersManagementPage() {
               return (
                 <div
                   key={user._id || idx}
-                  className={`p-3 space-y-2.5 bg-white ${
-                    isChecked ? 'bg-blue-50/50' : ''
-                  }`}
+                  className={`p-3 space-y-2.5 bg-white ${isChecked ? 'bg-blue-50/50' : ''
+                    }`}
                 >
                   {/* Top Row: Checkbox + Avatar + Name & Meta */}
                   <div className="flex items-start gap-2.5">
@@ -674,15 +685,14 @@ export default function UsersManagementPage() {
                         onChange={(e) =>
                           handleRoleChange(user._id, e.target.value, user.name || user.email)
                         }
-                        className={`text-[11px] font-semibold rounded px-2 py-0.5 border appearance-none pr-5 ${
-                          user.role === 'admin' || user.role === 'superadmin'
+                        className={`text-[11px] font-semibold rounded px-2 py-0.5 border appearance-none pr-5 ${user.role === 'admin' || user.role === 'superadmin'
                             ? 'bg-purple-50 text-purple-700 border-purple-300'
                             : user.role === 'editor'
-                            ? 'bg-blue-50 text-blue-700 border-blue-300'
-                            : user.role === 'author' || user.role === 'writer'
-                            ? 'bg-sky-50 text-sky-700 border-sky-300'
-                            : 'bg-slate-50 text-slate-700 border-slate-300'
-                        }`}
+                              ? 'bg-blue-50 text-blue-700 border-blue-300'
+                              : user.role === 'author' || user.role === 'writer'
+                                ? 'bg-sky-50 text-sky-700 border-sky-300'
+                                : 'bg-slate-50 text-slate-700 border-slate-300'
+                          }`}
                       >
                         <option value="admin">Admin</option>
                         <option value="editor">Editor</option>
@@ -703,11 +713,10 @@ export default function UsersManagementPage() {
                         onChange={(e) =>
                           handleStatusChange(user._id, e.target.value, user.name || user.email)
                         }
-                        className={`text-[11px] font-bold rounded px-2 py-0.5 border appearance-none pr-5 ${
-                          user.active === 0 || user.deleted_at
+                        className={`text-[11px] font-bold rounded px-2 py-0.5 border appearance-none pr-5 ${user.active === 0 || user.deleted_at
                             ? 'bg-slate-100 text-slate-700 border-slate-300'
                             : 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                        }`}
+                          }`}
                       >
                         <option value="1">Active</option>
                         <option value="0">Deactivated</option>
@@ -808,9 +817,8 @@ export default function UsersManagementPage() {
                   return (
                     <tr
                       key={user._id || idx}
-                      className={`hover:bg-[#f9f9f9] transition-colors ${
-                        isChecked ? 'bg-blue-50/50' : ''
-                      }`}
+                      className={`hover:bg-[#f9f9f9] transition-colors ${isChecked ? 'bg-blue-50/50' : ''
+                        }`}
                     >
                       <td className="py-2.5 px-3 text-center">
                         <input
@@ -858,17 +866,16 @@ export default function UsersManagementPage() {
                             onChange={(e) =>
                               handleRoleChange(user._id, e.target.value, user.name || user.email)
                             }
-                            className={`text-xs font-semibold rounded-md px-2.5 py-1 border cursor-pointer appearance-none pr-6.5 focus:outline-none transition-all shadow-2xs ${
-                              user.role === 'admin' || user.role === 'superadmin'
+                            className={`text-xs font-semibold rounded-md px-2.5 py-1 border cursor-pointer appearance-none pr-6.5 focus:outline-none transition-all shadow-2xs ${user.role === 'admin' || user.role === 'superadmin'
                                 ? 'bg-purple-50 text-purple-700 border-purple-300 hover:bg-purple-100/80 focus:ring-1 focus:ring-purple-400'
                                 : user.role === 'editor'
-                                ? 'bg-blue-50 text-blue-700 border-blue-300 hover:bg-blue-100/80 focus:ring-1 focus:ring-blue-400'
-                                : user.role === 'author' || user.role === 'writer'
-                                ? 'bg-sky-50 text-sky-700 border-sky-300 hover:bg-sky-100/80 focus:ring-1 focus:ring-sky-400'
-                                : user.role === 'institute' || user.role === 'institute_admin'
-                                ? 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100/80 focus:ring-1 focus:ring-amber-400'
-                                : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100/80 focus:ring-1 focus:ring-slate-400'
-                            } ${updatingRow.id === user._id && updatingRow.field === 'role' ? 'opacity-50 pointer-events-none' : ''}`}
+                                  ? 'bg-blue-50 text-blue-700 border-blue-300 hover:bg-blue-100/80 focus:ring-1 focus:ring-blue-400'
+                                  : user.role === 'author' || user.role === 'writer'
+                                    ? 'bg-sky-50 text-sky-700 border-sky-300 hover:bg-sky-100/80 focus:ring-1 focus:ring-sky-400'
+                                    : user.role === 'institute' || user.role === 'institute_admin'
+                                      ? 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100/80 focus:ring-1 focus:ring-amber-400'
+                                      : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100/80 focus:ring-1 focus:ring-slate-400'
+                              } ${updatingRow.id === user._id && updatingRow.field === 'role' ? 'opacity-50 pointer-events-none' : ''}`}
                           >
                             <option value="admin">Admin</option>
                             <option value="editor">Editor</option>
@@ -881,17 +888,16 @@ export default function UsersManagementPage() {
                           ) : (
                             <ChevronDown
                               size={12}
-                              className={`absolute right-1.5 pointer-events-none ${
-                                user.role === 'admin' || user.role === 'superadmin'
+                              className={`absolute right-1.5 pointer-events-none ${user.role === 'admin' || user.role === 'superadmin'
                                   ? 'text-purple-600'
                                   : user.role === 'editor'
-                                  ? 'text-blue-600'
-                                  : user.role === 'author' || user.role === 'writer'
-                                  ? 'text-sky-600'
-                                  : user.role === 'institute' || user.role === 'institute_admin'
-                                  ? 'text-amber-600'
-                                  : 'text-slate-500'
-                              }`}
+                                    ? 'text-blue-600'
+                                    : user.role === 'author' || user.role === 'writer'
+                                      ? 'text-sky-600'
+                                      : user.role === 'institute' || user.role === 'institute_admin'
+                                        ? 'text-amber-600'
+                                        : 'text-slate-500'
+                                }`}
                             />
                           )}
                         </div>
@@ -906,11 +912,10 @@ export default function UsersManagementPage() {
                             onChange={(e) =>
                               handleStatusChange(user._id, e.target.value, user.name || user.email)
                             }
-                            className={`text-xs font-bold rounded-md px-2.5 py-1 border cursor-pointer appearance-none pr-6.5 focus:outline-none transition-all shadow-2xs ${
-                              user.active === 0 || user.deleted_at
+                            className={`text-xs font-bold rounded-md px-2.5 py-1 border cursor-pointer appearance-none pr-6.5 focus:outline-none transition-all shadow-2xs ${user.active === 0 || user.deleted_at
                                 ? 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200/80 focus:ring-1 focus:ring-slate-400'
                                 : 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100/80 focus:ring-1 focus:ring-emerald-400'
-                            } ${updatingRow.id === user._id && updatingRow.field === 'status' ? 'opacity-50 pointer-events-none' : ''}`}
+                              } ${updatingRow.id === user._id && updatingRow.field === 'status' ? 'opacity-50 pointer-events-none' : ''}`}
                           >
                             <option value="1">Active</option>
                             <option value="0">Deactivated</option>
@@ -920,9 +925,8 @@ export default function UsersManagementPage() {
                           ) : (
                             <ChevronDown
                               size={12}
-                              className={`absolute right-1.5 pointer-events-none ${
-                                user.active === 0 || user.deleted_at ? 'text-slate-500' : 'text-emerald-600'
-                              }`}
+                              className={`absolute right-1.5 pointer-events-none ${user.active === 0 || user.deleted_at ? 'text-slate-500' : 'text-emerald-600'
+                                }`}
                             />
                           )}
                         </div>
@@ -1017,11 +1021,10 @@ export default function UsersManagementPage() {
                 <button
                   key={`users-page-${item}`}
                   onClick={() => setPage(item)}
-                  className={`min-w-[28px] h-7 px-2 text-xs rounded border transition-colors cursor-pointer ${
-                    page === item
+                  className={`min-w-[28px] h-7 px-2 text-xs rounded border transition-colors cursor-pointer ${page === item
                       ? 'bg-[#2271b1] text-white border-[#2271b1] font-bold shadow-xs'
                       : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
-                  }`}
+                    }`}
                 >
                   {item}
                 </button>
@@ -1061,8 +1064,8 @@ export default function UsersManagementPage() {
               ? 'Permanently Delete Selected Users?'
               : 'Permanently Delete User?'
             : deleteModal.isBulk
-            ? 'Move Selected Users to Trash?'
-            : 'Move User to Trash?'
+              ? 'Move Selected Users to Trash?'
+              : 'Move User to Trash?'
         }
         description={
           deleteModal.isTrash

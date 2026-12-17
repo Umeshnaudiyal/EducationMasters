@@ -7,6 +7,7 @@ import LiveTicker from '@/components/LiveTicker';
 import Footer from '@/components/Footer';
 import { getImageUrl } from '@/utils/image';
 import { SUBJECTS_LIST } from '@/utils/mcqTaxonomies';
+import DynamicAdSlot from '@/components/DynamicAdSlot';
 import {
   Search,
   BookOpen,
@@ -297,34 +298,29 @@ export default function SubjectsPage() {
 
             {/* Left Sponsored Ad */}
             {showLeftAd && (
-              <div className="bg-slate-900 text-white rounded-xl overflow-hidden shadow-sm relative group">
-                <button
-                  onClick={() => setShowLeftAd(false)}
-                  className="absolute top-1.5 right-1.5 text-slate-400 hover:text-white z-10 bg-black/40 p-1 rounded"
-                  title="Close Ad"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-                <div className="p-2 text-center border-b border-slate-800">
-                  <span className="text-[10px] uppercase font-bold tracking-widest text-emerald-400">Sponsored Ad</span>
-                </div>
-                <div className="p-3 space-y-2.5 text-center">
-                  <p className="text-xs font-semibold leading-snug text-slate-100">
-                    Latest Government Exam & Career Updates 2026
-                  </p>
-                  <div className="w-full h-32 bg-gradient-to-b from-blue-950 to-slate-900 rounded-lg flex items-center justify-center border border-blue-900/50 p-2">
-                    <span className="text-[10px] text-blue-200 font-medium leading-tight">100% Verified Job Alerts & Preparation</span>
+              <DynamicAdSlot slotKey="subjects_left_skyscraper" dimensions="160 x 400" minHeight="400px" className="w-[160px] h-[400px] mx-auto">
+                <div className="w-[160px] h-[400px] mx-auto bg-slate-900 text-white rounded-xl overflow-hidden shadow-sm relative group flex flex-col justify-between">
+                  <div className="p-2.5 text-center border-b border-slate-800">
+                    <span className="text-[10px] uppercase font-bold tracking-widest text-emerald-400">Sponsored Ad</span>
                   </div>
-                  <a
-                    href="https://educationmasters.in"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="block bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs py-1.5 px-2 rounded-lg transition"
-                  >
-                    Explore Updates
-                  </a>
+                  <div className="p-3 flex-1 flex flex-col justify-between text-center">
+                    <p className="text-xs font-semibold leading-snug text-slate-100">
+                      Latest Government Exam &amp; Career Updates 2026
+                    </p>
+                    <div className="w-full flex-1 my-3 bg-gradient-to-b from-blue-950 to-slate-900 rounded-lg flex items-center justify-center border border-blue-900/50 p-2.5">
+                      <span className="text-[10px] text-blue-200 font-medium leading-tight">100% Verified Job Alerts &amp; Preparation</span>
+                    </div>
+                    <a
+                      href="https://educationmasters.in"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs py-2 px-2 rounded-lg transition"
+                    >
+                      Explore Updates
+                    </a>
+                  </div>
                 </div>
-              </div>
+              </DynamicAdSlot>
             )}
           </aside>
 
@@ -341,11 +337,11 @@ export default function SubjectsPage() {
             {/* Page Header */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
               <div>
-                <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
                   Subjects
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                  Select a subject to practice chapter-wise & topic-wise MCQ questions with answers
+                  Select a subject to explore classes, chapter-wise study notes &amp; topic MCQs
                 </p>
               </div>
 
@@ -428,7 +424,7 @@ export default function SubjectsPage() {
                   return (
                     <Link
                       key={sub.id || sub.slug}
-                      href={`/mcq-questions/${sub.slug}`}
+                      href={`/subjects/${sub.slug}`}
                       className="group flex flex-col bg-white border border-slate-200 rounded-lg overflow-hidden shadow-2xs hover:shadow-md hover:border-blue-400 transition-all duration-300 transform hover:-translate-y-0.5"
                     >
                       {/* Top Thumbnail Image or Branded Card Banner */}
@@ -476,7 +472,7 @@ export default function SubjectsPage() {
                           {/* Bottom Branding */}
                           <div className="flex items-center justify-between text-[9px] text-white/70 pt-1 border-t border-white/20">
                             <span>Education Masters</span>
-                            <span className="font-semibold text-amber-300 group-hover:translate-x-0.5 transition">MCQ →</span>
+                            <span className="font-semibold text-amber-300 group-hover:translate-x-0.5 transition">Classes →</span>
                           </div>
                         </div>
                       </div>

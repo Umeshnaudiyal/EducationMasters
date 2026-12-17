@@ -94,10 +94,22 @@ export default function LiveTicker() {
     setIsRefreshing(true);
     try {
       const [admitRes, resultRes, jobRes, seriesRes] = await Promise.allSettled([
-        fetch(`${API_BASE}/admit-cards?limit=8&status=publish`).then((r) => r.json()),
-        fetch(`${API_BASE}/results?limit=8&status=publish`).then((r) => r.json()),
-        fetch(`${API_BASE}/jobs?limit=8&status=publish`).then((r) => r.json()),
-        fetch(`${API_BASE}/mock-test-series?limit=6`).then((r) => r.json()),
+        fetch(`${API_BASE}/admit-cards?limit=8&status=publish`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+        }).then((r) => r.json()),
+        fetch(`${API_BASE}/results?limit=8&status=publish`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+        }).then((r) => r.json()),
+        fetch(`${API_BASE}/jobs?limit=8&status=publish`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+        }).then((r) => r.json()),
+        fetch(`${API_BASE}/mock-test-series?limit=6`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+        }).then((r) => r.json()),
       ]);
 
       const admitCards =
@@ -349,10 +361,10 @@ export default function LiveTicker() {
           </span>
 
           <div className="flex items-center gap-1">
-            <span className="hidden text-xs font-extrabold tracking-tight text-slate-900 transition-colors group-hover:text-rose-600 sm:inline">
+            <span className="hidden text-xs font-bold tracking-tight text-slate-900 transition-colors group-hover:text-rose-600 sm:inline">
               Live Updates
             </span>
-            <span className="text-[11px] font-extrabold tracking-tight text-slate-900 transition-colors group-hover:text-rose-600 sm:hidden">
+            <span className="text-[11px] font-bold tracking-tight text-slate-900 transition-colors group-hover:text-rose-600 sm:hidden">
               Live
             </span>
 

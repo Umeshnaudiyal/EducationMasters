@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import { signOut } from 'next-auth/react';
 import {
@@ -116,12 +116,16 @@ export default function AdminHeader({ session, onToggleMobileSidebar }) {
     timeRemaining: '',
   });
 
-  const user = session?.user || {
-    name: 'Admin',
-    nicename: 'admin',
-    email: 'admin@educationmasters.in',
-    role: 'admin',
-  };
+  const user = useMemo(
+    () =>
+      session?.user || {
+        name: 'Admin',
+        nicename: 'admin',
+        email: 'admin@educationmasters.in',
+        role: 'admin',
+      },
+    [session?.user]
+  );
 
   const userRole = (user.role || '').toLowerCase();
   const isAdmin = userRole === 'admin' || userRole === 'superadmin';
@@ -135,11 +139,16 @@ export default function AdminHeader({ session, onToggleMobileSidebar }) {
       );
       const data = await res.json();
       if (data.success && data.data) {
-        if (data.data.isExpired) {
+        const loginTime = user?.login_time || data.data.user?.login_time;
+        const loginTimeMs = loginTime ? new Date(loginTime).getTime() : 0;
+        const isRecentlyLoggedIn = loginTimeMs > 0 && (Date.now() - loginTimeMs) < (2 * 60 * 60 * 1000);
+
+        if (data.data.isExpired && !isRecentlyLoggedIn) {
           if (typeof window !== 'undefined') {
             localStorage.removeItem('token');
+            await signOut({ redirect: false });
+            window.location.href = '/edu-login?expired=1';
           }
-          signOut({ callbackUrl: '/edu-login?expired=1' });
           return;
         }
 
@@ -156,9 +165,10 @@ export default function AdminHeader({ session, onToggleMobileSidebar }) {
     } catch (err) {
       // Fallback to session props
     }
-  }, [user?.id]);
+  }, [user]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchSessionInfo();
     const interval = setInterval(fetchSessionInfo, 60000); // refresh every minute
     return () => clearInterval(interval);
@@ -178,6 +188,7 @@ export default function AdminHeader({ session, onToggleMobileSidebar }) {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchGlobalStatus();
     const interval = setInterval(fetchGlobalStatus, 15000);
     return () => clearInterval(interval);
@@ -186,22 +197,35 @@ export default function AdminHeader({ session, onToggleMobileSidebar }) {
   // Live Countdown to 12:00 AM Midnight with Active Day Checking
   const [countdownText, setCountdownText] = useState('');
   useEffect(() => {
-    const updateCountdown = () => {
+    const updateCountdown = async () => {
       const now = new Date();
-      const year = now.getFullYear();
-      const month = String(now.getMonth() + 1).padStart(2, '0');
-      const day = String(now.getDate()).padStart(2, '0');
-      const todayStr = `${year}-${month}-${day}`;
+      let todayStr = '';
+      try {
+        todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+      } catch {
+        const year = now.getFullYear();
+        const month = String(now.getMonth() + 1).padStart(2, '0');
+        const day = String(now.getDate()).padStart(2, '0');
+        todayStr = `${year}-${month}-${day}`;
+      }
 
       const sessionDate = sessionData.sessionDate || session?.user?.session_date;
+      const loginTime = sessionData.loginTime || session?.user?.login_time;
+      const loginTimeMs = loginTime ? new Date(loginTime).getTime() : 0;
+      const isRecentlyLoggedIn = loginTimeMs > 0 && (now.getTime() - loginTimeMs) < (2 * 60 * 60 * 1000);
 
-      // 1. If session was established on a previous calendar day, expire immediately
-      if (sessionDate && sessionDate !== todayStr) {
+      const safeSignOut = async () => {
         setCountdownText('Session Expired');
         if (typeof window !== 'undefined') {
           localStorage.removeItem('token');
+          await signOut({ redirect: false });
+          window.location.href = '/edu-login?expired=1';
         }
-        signOut({ callbackUrl: '/edu-login?expired=1' });
+      };
+
+      // 1. If session was established on a previous calendar day, expire immediately (unless recently logged in)
+      if (sessionDate && sessionDate !== todayStr && !isRecentlyLoggedIn) {
+        await safeSignOut();
         return;
       }
 
@@ -214,18 +238,20 @@ export default function AdminHeader({ session, onToggleMobileSidebar }) {
         targetMidnight.setHours(24, 0, 0, 0);
       }
 
-      const diffMs = targetMidnight.getTime() - now.getTime();
+      let diffMs = targetMidnight.getTime() - now.getTime();
 
-      if (diffMs <= 0) {
-        setCountdownText('Session Expired');
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem('token');
-        }
-        signOut({ callbackUrl: '/edu-login?expired=1' });
+      // If targetMidnight is past (<= 0) but user recently logged in or session is for today, advance target to next midnight
+      if (diffMs <= 0 && isRecentlyLoggedIn) {
+        targetMidnight = new Date(targetMidnight.getTime() + 24 * 60 * 60 * 1000);
+        diffMs = targetMidnight.getTime() - now.getTime();
+      }
+
+      if (diffMs <= 0 && !isRecentlyLoggedIn) {
+        await safeSignOut();
         return;
       }
 
-      const totalSec = Math.floor(diffMs / 1000);
+      const totalSec = Math.max(0, Math.floor(diffMs / 1000));
       const hrs = Math.floor(totalSec / 3600);
       const mins = Math.floor((totalSec % 3600) / 60);
 
@@ -250,7 +276,15 @@ export default function AdminHeader({ session, onToggleMobileSidebar }) {
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);
     };
-  }, [sessionData.sessionDate, sessionData.expiresAt, session?.user?.session_date, session?.user?.expires_at, fetchSessionInfo]);
+  }, [
+    sessionData.sessionDate,
+    sessionData.expiresAt,
+    sessionData.loginTime,
+    session?.user?.session_date,
+    session?.user?.expires_at,
+    session?.user?.login_time,
+    fetchSessionInfo,
+  ]);
 
   // Format time helpers (HH:MM AM/PM)
   const formatTimeOnly = (dateStr) => {
@@ -294,25 +328,42 @@ export default function AdminHeader({ session, onToggleMobileSidebar }) {
   const handleLogout = async () => {
     try {
       setIsLoggingOut(true);
+      if (typeof window !== 'undefined') {
+        document.cookie = 'isLoggingOut=1; path=/; max-age=15; SameSite=Lax';
+        document.cookie = 'next-auth.callback-url=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+        document.cookie = '__Secure-next-auth.callback-url=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+        sessionStorage.setItem('isLoggingOut', '1');
+        localStorage.removeItem('token');
+        localStorage.removeItem('accessToken');
+      }
       const token =
         user?.accessToken ||
         (typeof window !== 'undefined' ? localStorage.getItem('token') : null);
 
-      await fetch(
-        `${BACKEND_URL}/apis/v1/auth/logout`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ userId: user.id }),
-        }
-      );
+      if (token || user?.id) {
+        await fetch(
+          `${BACKEND_URL}/apis/v1/auth/logout`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ userId: user?.id }),
+          }
+        ).catch(() => { });
+      }
     } catch (err) {
       console.error('Logout API call error:', err);
     } finally {
-      signOut({ callbackUrl: '/edu-login' });
+      try {
+        await signOut({ redirect: false });
+      } catch (err) {
+        console.error('Sign out error:', err);
+      }
+      if (typeof window !== 'undefined') {
+        window.location.replace('/');
+      }
     }
   };
 
@@ -463,18 +514,18 @@ export default function AdminHeader({ session, onToggleMobileSidebar }) {
             <div className="max-w-0 group-hover:max-w-[220px] opacity-0 group-hover:opacity-100 overflow-hidden transition-all duration-300 ease-out whitespace-nowrap flex items-center gap-1.5 pl-0 group-hover:pl-2">
               <span
                 className={`text-[11px] font-bold tracking-tight flex items-center gap-1.5 ${globalStatus?.whatsapp?.status === 'CONNECTED'
-                    ? 'text-emerald-400'
-                    : globalStatus?.whatsapp?.status === 'SCAN_QR'
-                      ? 'text-amber-400'
-                      : 'text-rose-400'
+                  ? 'text-emerald-400'
+                  : globalStatus?.whatsapp?.status === 'SCAN_QR'
+                    ? 'text-amber-400'
+                    : 'text-rose-400'
                   }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${globalStatus?.whatsapp?.status === 'CONNECTED'
-                      ? 'bg-emerald-400 animate-pulse'
-                      : globalStatus?.whatsapp?.status === 'SCAN_QR'
-                        ? 'bg-amber-400 animate-ping'
-                        : 'bg-rose-400'
+                    ? 'bg-emerald-400 animate-pulse'
+                    : globalStatus?.whatsapp?.status === 'SCAN_QR'
+                      ? 'bg-amber-400 animate-ping'
+                      : 'bg-rose-400'
                     }`}
                 />
                 <span>
@@ -515,10 +566,10 @@ export default function AdminHeader({ session, onToggleMobileSidebar }) {
                 </span>
                 <span
                   className={`px-1.5 py-0.2 rounded-full text-[9px] font-bold ${globalStatus?.whatsapp?.status === 'CONNECTED'
-                      ? 'bg-emerald-500/20 text-emerald-400'
-                      : globalStatus?.whatsapp?.status === 'SCAN_QR'
-                        ? 'bg-amber-500/20 text-amber-300'
-                        : 'bg-rose-500/20 text-rose-400'
+                    ? 'bg-emerald-500/20 text-emerald-400'
+                    : globalStatus?.whatsapp?.status === 'SCAN_QR'
+                      ? 'bg-amber-500/20 text-amber-300'
+                      : 'bg-rose-500/20 text-rose-400'
                     }`}
                 >
                   {globalStatus?.whatsapp?.status || 'DISCONNECTED'}
@@ -612,8 +663,8 @@ export default function AdminHeader({ session, onToggleMobileSidebar }) {
                     </span>
                     <span
                       className={`px-1.5 py-0.2 rounded-full text-[9px] font-bold ${isSmtpConnected
-                          ? 'bg-emerald-500/20 text-emerald-400'
-                          : 'bg-rose-500/20 text-rose-400'
+                        ? 'bg-emerald-500/20 text-emerald-400'
+                        : 'bg-rose-500/20 text-rose-400'
                         }`}
                     >
                       {isSmtpConnected

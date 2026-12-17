@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 
 export const metadata = {
-  title: 'Terms of Service & User Agreement | Education Masters',
+  title: 'Terms of Service & User Agreement',
   description:
     'Read the official Terms of Service and user agreement for EducationMasters.in. Understand our educational platform guidelines, non-governmental disclaimers, intellectual property policies, and user responsibilities.',
   keywords:
@@ -34,7 +34,7 @@ export const metadata = {
     canonical: 'https://educationmasters.in/terms-of-service/',
   },
   openGraph: {
-    title: 'Terms of Service | Education Masters',
+    title: 'Terms of Service',
     description:
       'Official Terms of Service and User Guidelines for EducationMasters.in. Read our platform purpose, content accuracy disclaimers, and user policies.',
     url: 'https://educationmasters.in/terms-of-service/',
@@ -43,7 +43,7 @@ export const metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Terms of Service | Education Masters',
+    title: 'Terms of Service',
     description:
       'Official Terms of Service and User Guidelines for EducationMasters.in.',
   },
@@ -67,7 +67,7 @@ export default function TermsOfServicePage() {
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'WebPage',
-    name: 'Terms of Service - Education Masters',
+    name: 'Terms of Service',
     description:
       'Official Terms of Service, user agreement, and platform policies of EducationMasters.in.',
     url: 'https://educationmasters.in/terms-of-service/',
@@ -117,7 +117,7 @@ export default function TermsOfServicePage() {
               <span>Legal Document & User Agreement</span>
             </div>
 
-            <h1 className="text-2xl sm:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
+            <h1 className="text-2xl sm:text-4xl font-bold text-slate-900 tracking-tight leading-tight">
               Terms of Service
             </h1>
 

@@ -45,12 +45,12 @@ export function formatTimeAgo(dateInput) {
 /**
  * Format timestamp into clean date string (e.g., "13 Sep, 2026")
  */
-export function formatDate(dateInput) {
-  if (!dateInput) return '17 Sep, 2026';
+export function formatDate(dateInput, fallback = '-') {
+  if (!dateInput) return fallback;
 
   try {
     const date = new Date(dateInput);
-    if (isNaN(date.getTime())) return '17 Sep, 2026';
+    if (isNaN(date.getTime())) return fallback;
 
     return date.toLocaleDateString('en-GB', {
       day: '2-digit',
@@ -58,7 +58,7 @@ export function formatDate(dateInput) {
       year: 'numeric',
     });
   } catch {
-    return '17 Sep, 2026';
+    return fallback;
   }
 }
 

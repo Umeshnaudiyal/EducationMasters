@@ -6,26 +6,31 @@ import InstituteForm from '@/components/admin/InstituteForm';
 import AdminLoader from '@/components/admin/AdminLoader';
 import { AlertCircle, RefreshCw, ChevronLeft } from 'lucide-react';
 import Link from 'next/link';
+import { useSession } from 'next-auth/react';
+import { getAuthToken } from '@/utils/auth';
 import { BACKEND_URL } from '@/utils/api';
 
 export default function EditInstitutePage() {
   const params = useParams();
   const router = useRouter();
   const slug = params?.slug;
+  const { data: session, status: sessionStatus } = useSession();
 
   const [institute, setInstitute] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   const fetchInstitute = useCallback(async () => {
-    if (!slug) return;
+    if (!slug || sessionStatus === 'loading') return;
     try {
       setLoading(true);
       setError(null);
+      const token = getAuthToken(session);
       const res = await fetch(`${BACKEND_URL}/apis/v1/institutes/${slug}`, {
         cache: 'no-store',
         headers: {
           'x-bypass-cache': '1',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       });
       if (!res.ok) {
@@ -44,7 +49,7 @@ export default function EditInstitutePage() {
     } finally {
       setLoading(false);
     }
-  }, [slug]);
+  }, [slug, session, sessionStatus]);
 
   useEffect(() => {
     fetchInstitute();

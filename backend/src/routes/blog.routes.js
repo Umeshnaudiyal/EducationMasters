@@ -13,9 +13,9 @@ const router = express.Router();
 
 const BLOG_CACHE_PATTERNS = ['blog*', 'search*'];
 
-router.get('/', cacheResponse(600), getBlogs);
+router.get('/', optionalAuth, cacheResponse(600), getBlogs);
 router.post('/', optionalAuth, invalidateCache(...BLOG_CACHE_PATTERNS), createBlog);
-router.get('/:slug', cacheResponse(600), getBlogBySlug);
+router.get('/:slug', optionalAuth, cacheResponse(600), getBlogBySlug);
 router.put('/:id', optionalAuth, invalidateCache(...BLOG_CACHE_PATTERNS), updateBlog);
 router.delete('/:id', optionalAuth, invalidateCache(...BLOG_CACHE_PATTERNS), deleteBlog);
 

@@ -1348,3 +1348,32 @@ export function AnimatedStickyNote({ size = 18, className = '' }) {
     </svg>
   );
 }
+
+// 51. AnimatedMegaphone / Ads Icon (Megaphone pulses and broadcasts soundwaves on hover)
+export function AnimatedMegaphone({ size = 18, className = '' }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`transition-all duration-300 origin-bottom-left group-hover:-rotate-6 group-hover:scale-105 ${className}`}
+    >
+      <path d="m3 11 18-5v12L3 14v-3z" />
+      <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />
+      <path
+        d="M21 9a4 4 0 0 1 0 6"
+        className="transition-all duration-300 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5"
+      />
+      <path
+        d="M23 7a7 7 0 0 1 0 10"
+        className="transition-all duration-300 opacity-40 group-hover:opacity-100 group-hover:translate-x-1"
+      />
+    </svg>
+  );
+}
+

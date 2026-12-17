@@ -1,5 +1,32 @@
 import mongoose from 'mongoose';
 
+const stateTabSeoSchema = new mongoose.Schema(
+  {
+    allow_indexing: { type: Boolean, default: true },
+    custom_h1: { type: String, default: '', trim: true },
+    meta_title: { type: String, default: '', trim: true },
+    meta_keywords: { type: String, default: '', trim: true },
+    meta_description: { type: String, default: '', trim: true },
+  },
+  { _id: false }
+);
+
+const stateTabContentSchema = new mongoose.Schema(
+  {
+    title: { type: String, default: '', trim: true },
+    subtitle: { type: String, default: '', trim: true },
+    featured_image: { type: String, default: '', trim: true },
+    top_description: { type: String, default: '' },
+    bottom_description: { type: String, default: '' },
+    title_hi: { type: String, default: '', trim: true },
+    top_description_hi: { type: String, default: '' },
+    bottom_description_hi: { type: String, default: '' },
+    seo: { type: stateTabSeoSchema, default: () => ({}) },
+    seo_hi: { type: stateTabSeoSchema, default: () => ({}) },
+  },
+  { _id: false }
+);
+
 const stateSchema = new mongoose.Schema(
   {
     sql_id: { type: Number, index: true },
@@ -54,6 +81,10 @@ const stateSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    overview_content: {
+      type: String,
+      default: '',
+    },
     description: {
       type: String,
       default: '',
@@ -63,6 +94,10 @@ const stateSchema = new mongoose.Schema(
       default: '',
     },
     job_description: {
+      type: String,
+      default: '',
+    },
+    institute_description: {
       type: String,
       default: '',
     },
@@ -82,16 +117,40 @@ const stateSchema = new mongoose.Schema(
       meta_keywords: { type: String, default: '', trim: true },
       meta_description: { type: String, default: '', trim: true },
     },
+    mcq_title: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    mcq_title_hi: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     seo: {
       allow_indexing: { type: Boolean, default: true },
+      custom_h1: { type: String, default: '' },
       meta_title: { type: String, default: '' },
       meta_keywords: { type: String, default: '' },
       meta_description: { type: String, default: '' },
     },
     seo_hi: {
+      custom_h1: { type: String, default: '' },
       meta_title: { type: String, default: '' },
       meta_keywords: { type: String, default: '' },
       meta_description: { type: String, default: '' },
+    },
+    tab_contents: {
+      overview: { type: stateTabContentSchema, default: () => ({}) },
+      jobs: { type: stateTabContentSchema, default: () => ({}) },
+      admit_cards: { type: stateTabContentSchema, default: () => ({}) },
+      results: { type: stateTabContentSchema, default: () => ({}) },
+      mcq: { type: stateTabContentSchema, default: () => ({}) },
+      articles: { type: stateTabContentSchema, default: () => ({}) },
+      news: { type: stateTabContentSchema, default: () => ({}) },
+      syllabus: { type: stateTabContentSchema, default: () => ({}) },
+      exam_calendar: { type: stateTabContentSchema, default: () => ({}) },
+      institute: { type: stateTabContentSchema, default: () => ({}) },
     },
   },
   { timestamps: true }

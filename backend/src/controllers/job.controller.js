@@ -10,6 +10,10 @@ import {
   resolveDepartmentId,
   sanitizeObjectId,
 } from '../utils/resolveReferences.js';
+import {
+  applyListStatusFilter,
+  canViewDoc,
+} from '../utils/publishFilter.js';
 
 // Helper to enrich job documents with populated taxonomy objects
 const enrichJobTaxonomies = async (job) => {
@@ -93,24 +97,8 @@ export const getJobs = async (req, res, next) => {
       ];
     }
 
-    // Status filter: Only show trash when explicitly selected
-    if (req.query.status && req.query.status !== 'all') {
-      const s = req.query.status.toLowerCase().trim();
-      if (s === 'published' || s === 'publish') {
-        query.status = { $in: ['publish', 'published', 'active'] };
-      } else if (s === 'draft' || s === 'drafts') {
-        query.status = 'draft';
-      } else if (s === 'trash' || s === 'trashed') {
-        query.status = 'trash';
-      } else if (s === 'pending' || s === 'pending_review') {
-        query.status = { $in: ['pending', 'pending_review'] };
-      } else {
-        query.status = s;
-      }
-    } else {
-      // Default: exclude trashed jobs from 'all'
-      query.status = { $ne: 'trash' };
-    }
+    // Status filter: Public callers strictly receive published jobs; authorized staff can access requested tabs
+    applyListStatusFilter(req, query);
 
     // Author Scoping (Authors only see their own jobs)
     const authorParam = req.query.author || req.query.authorId || req.query.user_id || (req.user && (req.user.role === 'author' || req.user.role === 'writer') ? req.user._id : null);
@@ -378,8 +366,9 @@ export const getExpiringJobs = async (req, res, next) => {
 
     const now = new Date();
     const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+    const { getPublishedStatusFilter } = await import('../utils/publishFilter.js');
     const query = {
-      status: { $nin: ['trash', 'draft'] }
+      status: getPublishedStatusFilter()
     };
 
     let futureDateStr = null;
@@ -548,9 +537,10 @@ export const getExpiringJobsCount = async (req, res, next) => {
     futureDate.setDate(futureDate.getDate() + days);
     const futureDateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(futureDate);
 
+    const { getPublishedStatusFilter } = await import('../utils/publishFilter.js');
     const query = {
       app_ends: { $gte: todayStr, $lte: futureDateStr, $nin: [null, '', '0000-00-00'] },
-      status: { $nin: ['trash', 'draft'] }
+      status: getPublishedStatusFilter()
     };
 
     const stateParam = (req.query.state || req.query.state_id || '').trim();
@@ -600,9 +590,10 @@ export const getJobBySlug = async (req, res, next) => {
       .populate('featured_media', 'path file alt name')
       .populate('country', 'name slug code')
       .populate('state', 'name slug')
-      .populate('department', 'name slug');
+      .populate('department', 'name slug')
+      .populate('mock_test_directories', 'title slug image emblem languages examination_name totalTests total_tests');
 
-    if (!job) {
+    if (!job || !canViewDoc(req, job)) {
       return res.status(404).json({ success: false, message: 'Job notification not found' });
     }
 
@@ -647,22 +638,27 @@ export const createJob = async (req, res, next) => {
       validationErrors.appUrl = 'Job Application URL is required.';
     }
 
-    const elig = req.body.eligibility;
-    const strippedElig = (elig || '').replace(/<[^>]*>/g, '').trim();
-    if (!elig || !elig.trim() || strippedElig === '') {
-      validationErrors.eligibility = 'Eligibility Criteria is required.';
-    }
+    const layoutVersion = Number(req.body.layout_version) === 1 ? 1 : 2;
+    req.body.layout_version = layoutVersion;
 
-    const fee = req.body.application_fee || req.body.fees?.fee_mode || (typeof req.body.fees === 'string' ? req.body.fees : '');
-    const strippedFee = (fee || '').replace(/<[^>]*>/g, '').trim();
-    if (!fee || !String(fee).trim() || strippedFee === '') {
-      validationErrors.applicationFee = 'Application Fee details are required.';
-    }
+    if (layoutVersion < 2) {
+      const elig = req.body.eligibility;
+      const strippedElig = (elig || '').replace(/<[^>]*>/g, '').trim();
+      if (!elig || !elig.trim() || strippedElig === '') {
+        validationErrors.eligibility = 'Eligibility Criteria is required.';
+      }
 
-    const salary = req.body.pay_scale || req.body.salary;
-    const strippedSalary = (salary || '').replace(/<[^>]*>/g, '').trim();
-    if (!salary || !String(salary).trim() || strippedSalary === '') {
-      validationErrors.payScale = 'Pay Scale (Salary Structure) is required.';
+      const fee = req.body.application_fee || req.body.fees?.fee_mode || (typeof req.body.fees === 'string' ? req.body.fees : '');
+      const strippedFee = (fee || '').replace(/<[^>]*>/g, '').trim();
+      if (!fee || !String(fee).trim() || strippedFee === '') {
+        validationErrors.applicationFee = 'Application Fee details are required.';
+      }
+
+      const salary = req.body.pay_scale || req.body.salary;
+      const strippedSalary = (salary || '').replace(/<[^>]*>/g, '').trim();
+      if (!salary || !String(salary).trim() || strippedSalary === '') {
+        validationErrors.payScale = 'Pay Scale (Salary Structure) is required.';
+      }
     }
 
     const desc = req.body.description || req.body.content;
@@ -702,11 +698,59 @@ export const createJob = async (req, res, next) => {
       throw new ApiError(400, Object.values(validationErrors)[0], validationErrors);
     }
 
-    ['content', 'description', 'eligibility', 'fees', 'salary'].forEach((field) => {
+    ['content', 'description', 'body_section_1', 'body_section_2', 'eligibility', 'fees', 'salary', 'pay_scale', 'application_fee'].forEach((field) => {
       if (req.body[field] && typeof req.body[field] === 'string') {
         req.body[field] = cleanHtmlContent(req.body[field]);
       }
     });
+
+    if (Array.isArray(req.body.custom_overview_rows)) {
+      req.body.custom_overview_rows = req.body.custom_overview_rows
+        .filter((r) => r && (r.label || r.value))
+        .map((r) => ({
+          label: String(r.label || '').trim(),
+          value: String(r.value || '').trim(),
+          url: String(r.url || '').trim(),
+        }))
+        .filter((r) => r.label && (r.value || r.url));
+    }
+
+    if (Array.isArray(req.body.cta_links)) {
+      req.body.cta_links = req.body.cta_links
+        .filter((l) => l && l.label && l.url)
+        .map((l) => ({
+          label: String(l.label || '').trim(),
+          url: String(l.url || '').trim(),
+          open_in_new_tab: l.open_in_new_tab !== false,
+        }));
+    }
+
+    if (Array.isArray(req.body.mock_test_directories)) {
+      req.body.mock_test_directories = req.body.mock_test_directories
+        .map((item) => sanitizeObjectId(item?._id || item))
+        .filter(Boolean);
+    }
+
+    if (req.body.faqs !== undefined) {
+      let parsedFaqs = req.body.faqs;
+      if (typeof parsedFaqs === 'string') {
+        try {
+          parsedFaqs = JSON.parse(parsedFaqs);
+        } catch (e) {
+          parsedFaqs = [];
+        }
+      }
+      if (Array.isArray(parsedFaqs)) {
+        req.body.faqs = parsedFaqs
+          .filter((f) => f && typeof f === 'object' && (f.question || f.answer))
+          .map((f) => ({
+            question: String(f.question || '').trim(),
+            answer: String(f.answer || '').trim(),
+          }));
+      } else {
+        req.body.faqs = [];
+      }
+    }
 
     // Resolve ObjectId references
     if (req.body.categories !== undefined) {
@@ -850,26 +894,34 @@ export const updateJob = async (req, res, next) => {
       }
     }
 
-    if (req.body.eligibility !== undefined) {
-      const strippedElig = (req.body.eligibility || '').replace(/<[^>]*>/g, '').trim();
-      if (!req.body.eligibility || !req.body.eligibility.trim() || strippedElig === '') {
-        validationErrors.eligibility = 'Eligibility Criteria cannot be empty.';
-      }
-    }
+    const effectiveLayoutVersion =
+      req.body.layout_version !== undefined
+        ? Number(req.body.layout_version) || 1
+        : Number(existingJob.layout_version) || 1;
+    req.body.layout_version = effectiveLayoutVersion;
 
-    if (req.body.application_fee !== undefined || req.body.fees !== undefined) {
-      const fee = req.body.application_fee || req.body.fees?.fee_mode || (typeof req.body.fees === 'string' ? req.body.fees : '');
-      const strippedFee = (fee || '').replace(/<[^>]*>/g, '').trim();
-      if (!fee || !String(fee).trim() || strippedFee === '') {
-        validationErrors.applicationFee = 'Application Fee details cannot be empty.';
+    if (effectiveLayoutVersion < 2) {
+      if (req.body.eligibility !== undefined) {
+        const strippedElig = (req.body.eligibility || '').replace(/<[^>]*>/g, '').trim();
+        if (!req.body.eligibility || !req.body.eligibility.trim() || strippedElig === '') {
+          validationErrors.eligibility = 'Eligibility Criteria cannot be empty.';
+        }
       }
-    }
 
-    if (req.body.pay_scale !== undefined || req.body.salary !== undefined) {
-      const salary = req.body.pay_scale || req.body.salary;
-      const strippedSalary = (salary || '').replace(/<[^>]*>/g, '').trim();
-      if (!salary || !String(salary).trim() || strippedSalary === '') {
-        validationErrors.payScale = 'Pay Scale (Salary Structure) cannot be empty.';
+      if (req.body.application_fee !== undefined || req.body.fees !== undefined) {
+        const fee = req.body.application_fee || req.body.fees?.fee_mode || (typeof req.body.fees === 'string' ? req.body.fees : '');
+        const strippedFee = (fee || '').replace(/<[^>]*>/g, '').trim();
+        if (!fee || !String(fee).trim() || strippedFee === '') {
+          validationErrors.applicationFee = 'Application Fee details cannot be empty.';
+        }
+      }
+
+      if (req.body.pay_scale !== undefined || req.body.salary !== undefined) {
+        const salary = req.body.pay_scale || req.body.salary;
+        const strippedSalary = (salary || '').replace(/<[^>]*>/g, '').trim();
+        if (!salary || !String(salary).trim() || strippedSalary === '') {
+          validationErrors.payScale = 'Pay Scale (Salary Structure) cannot be empty.';
+        }
       }
     }
 
@@ -918,11 +970,59 @@ export const updateJob = async (req, res, next) => {
       throw new ApiError(400, Object.values(validationErrors)[0], validationErrors);
     }
 
-    ['content', 'description', 'eligibility', 'fees', 'salary'].forEach((field) => {
+    ['content', 'description', 'body_section_1', 'body_section_2', 'eligibility', 'fees', 'salary', 'pay_scale', 'application_fee'].forEach((field) => {
       if (req.body[field] && typeof req.body[field] === 'string') {
         req.body[field] = cleanHtmlContent(req.body[field]);
       }
     });
+
+    if (Array.isArray(req.body.custom_overview_rows)) {
+      req.body.custom_overview_rows = req.body.custom_overview_rows
+        .filter((r) => r && (r.label || r.value))
+        .map((r) => ({
+          label: String(r.label || '').trim(),
+          value: String(r.value || '').trim(),
+          url: String(r.url || '').trim(),
+        }))
+        .filter((r) => r.label && (r.value || r.url));
+    }
+
+    if (Array.isArray(req.body.cta_links)) {
+      req.body.cta_links = req.body.cta_links
+        .filter((l) => l && l.label && l.url)
+        .map((l) => ({
+          label: String(l.label || '').trim(),
+          url: String(l.url || '').trim(),
+          open_in_new_tab: l.open_in_new_tab !== false,
+        }));
+    }
+
+    if (Array.isArray(req.body.mock_test_directories)) {
+      req.body.mock_test_directories = req.body.mock_test_directories
+        .map((item) => sanitizeObjectId(item?._id || item))
+        .filter(Boolean);
+    }
+
+    if (req.body.faqs !== undefined) {
+      let parsedFaqs = req.body.faqs;
+      if (typeof parsedFaqs === 'string') {
+        try {
+          parsedFaqs = JSON.parse(parsedFaqs);
+        } catch (e) {
+          parsedFaqs = [];
+        }
+      }
+      if (Array.isArray(parsedFaqs)) {
+        req.body.faqs = parsedFaqs
+          .filter((f) => f && typeof f === 'object' && (f.question || f.answer))
+          .map((f) => ({
+            question: String(f.question || '').trim(),
+            answer: String(f.answer || '').trim(),
+          }));
+      } else {
+        req.body.faqs = [];
+      }
+    }
 
     // Resolve ObjectId references
     if (req.body.categories !== undefined) {
@@ -956,6 +1056,39 @@ export const updateJob = async (req, res, next) => {
     if (req.body.featured_media !== undefined) {
       req.body.featured_media = sanitizeObjectId(req.body.featured_media);
     }
+
+    if (Array.isArray(req.body.custom_overview_rows)) {
+      req.body.custom_overview_rows = req.body.custom_overview_rows
+        .filter((r) => r && (r.label || r.value))
+        .map((r) => ({
+          label: String(r.label || '').trim(),
+          value: String(r.value || '').trim(),
+          url: String(r.url || '').trim(),
+        }))
+        .filter((r) => r.label && (r.value || r.url));
+    }
+
+    if (Array.isArray(req.body.cta_links)) {
+      req.body.cta_links = req.body.cta_links
+        .filter((l) => l && l.label && l.url)
+        .map((l) => ({
+          label: String(l.label || '').trim(),
+          url: String(l.url || '').trim(),
+          open_in_new_tab: l.open_in_new_tab !== false,
+        }));
+    }
+
+    if (Array.isArray(req.body.mock_test_directories)) {
+      req.body.mock_test_directories = req.body.mock_test_directories
+        .map((item) => sanitizeObjectId(item?._id || item))
+        .filter(Boolean);
+    }
+
+    ['body_section_1', 'body_section_2'].forEach((field) => {
+      if (req.body[field] && typeof req.body[field] === 'string') {
+        req.body[field] = cleanHtmlContent(req.body[field]);
+      }
+    });
 
     req.body.updated_at = new Date().toISOString().replace('T', ' ').slice(0, 19);
     req.body.updatedAt = new Date();

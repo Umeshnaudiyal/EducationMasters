@@ -38,7 +38,7 @@ export default function StatesIndexPage() {
               🏛️ All India State Government Portals
             </span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
             Explore State-Wise Government Jobs, GK Questions &amp; Exam Portals
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 max-w-3xl leading-relaxed">

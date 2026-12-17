@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import DepartmentsPage from '@/components/DepartmentsPage';
 
 export const metadata = {
-  title: 'All Government Departments - Latest Vacancies, Recruitment & Exam Notifications | Education Masters',
+  title: 'All Government Departments - Latest Vacancies, Recruitment & Exam Notifications',
   description: 'Explore all central and state government departments, public service commissions, defence wings, and banking recruitment boards across India on Education Masters.',
   alternates: {
     canonical: 'https://educationmasters.in/departments/',

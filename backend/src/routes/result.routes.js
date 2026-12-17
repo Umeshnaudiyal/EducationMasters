@@ -13,9 +13,9 @@ const router = express.Router();
 
 const RESULT_CACHE_PATTERNS = ['result*', 'search*'];
 
-router.get('/', cacheResponse(300), getResults);
+router.get('/', optionalAuth, cacheResponse(300), getResults);
 router.post('/', optionalAuth, invalidateCache(...RESULT_CACHE_PATTERNS), createResult);
-router.get('/:slug', cacheResponse(300), getResultBySlug);
+router.get('/:slug', optionalAuth, cacheResponse(300), getResultBySlug);
 router.put('/:id', optionalAuth, invalidateCache(...RESULT_CACHE_PATTERNS), updateResult);
 router.delete('/:id', optionalAuth, invalidateCache(...RESULT_CACHE_PATTERNS), deleteResult);
 

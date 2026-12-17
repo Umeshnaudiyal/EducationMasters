@@ -19,8 +19,7 @@ import {
 import MediaLibraryModal from '@/components/admin/MediaLibraryModal';
 import { getImageUrl } from '@/utils/image';
 import AdminLoader from '@/components/admin/AdminLoader';
-import { toast } from '@/context/ToastContext';
-import { BACKEND_URL } from '@/utils/api';
+import { BACKEND_URL, API_BASE } from '@/utils/api';
 
 export default function EditUserPage({ params }) {
   const resolvedParams = use(params);
@@ -282,7 +281,10 @@ export default function EditUserPage({ params }) {
           headers['x-user-id'] = session.user.id;
         }
 
-        const res = await fetch(`${BACKEND_URL}/apis/v1/users/${userId}`, { headers });
+        const res = await fetch(`${API_BASE}/users/${userId}`, {
+          headers,
+          cache: 'no-store',
+        });
         const data = await res.json();
 
         if (data.success && data.data) {
@@ -415,7 +417,7 @@ export default function EditUserPage({ params }) {
         payload.password = user.password.trim();
       }
 
-      const res = await fetch(`${BACKEND_URL}/apis/v1/users/${userId}`, {
+      const res = await fetch(`${API_BASE}/users/${userId}`, {
         method: 'PUT',
         headers,
         body: JSON.stringify(payload),
@@ -478,11 +480,10 @@ export default function EditUserPage({ params }) {
 
   const getInputClass = (fieldName) => {
     const hasError = Boolean(errors[fieldName] || (fieldName === 'nicename' && errors['username']));
-    return `w-full px-3 py-2 bg-white border rounded text-xs text-slate-800 transition-all ${
-      hasError
+    return `w-full px-3 py-2 bg-white border rounded text-xs text-slate-800 transition-all ${hasError
         ? 'border-red-500 ring-2 ring-red-400/30 bg-red-50/20 focus:border-red-600 focus:ring-2 focus:ring-red-400 focus:outline-none'
         : 'border-slate-300 focus:outline-none focus:border-[#2271b1] focus:ring-1 focus:ring-[#2271b1]'
-    }`;
+      }`;
   };
 
   const ErrorText = ({ fieldName }) => {

@@ -4,7 +4,7 @@ import Link from 'next/link';
 
 export default function Footer() {
   return (
-    <footer className="bg-white text-slate-800 font-sans border-t border-slate-200">
+    <footer className="google-anno-skip bg-white text-slate-800 font-sans border-t border-slate-200">
 
       {/* 1. TOP WHITE SECTION (FULL SCREEN WIDTH & ENHANCED HEADING FONT SIZES) */}
       <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-10 lg:px-16 py-12">
@@ -106,7 +106,7 @@ export default function Footer() {
                 {/* Filled Green Rectangle Badge */}
                 <div className="bg-[#65a30d] text-white pl-5 pr-4 py-2 rounded-r-md flex flex-col justify-center leading-none shadow-2xs">
                   <span className="text-lg font-black tracking-wider text-white font-sans uppercase">DMCA</span>
-                  <span className="text-[10px] font-extrabold text-white uppercase tracking-widest -mt-0.5">PROTECTED</span>
+                  <span className="text-[10px] font-bold text-white uppercase tracking-widest -mt-0.5">PROTECTED</span>
                 </div>
               </Link>
             </div>
@@ -143,6 +143,7 @@ export default function Footer() {
               <li><Link href="/disclaimer" className="text-blue-600 hover:text-blue-800 hover:underline transition">Disclaimer</Link></li>
               <li><Link href="/terms-of-service#contact" className="text-blue-600 hover:text-blue-800 hover:underline transition">Contact Us</Link></li>
               <li><Link href="/syllabus" className="text-blue-600 hover:text-blue-800 hover:underline transition">Syllabus</Link></li>
+              <li><Link href="/tools" className="text-blue-600 hover:text-blue-800 hover:underline transition">Calculators & Tools</Link></li>
               <li><Link href="/terms-of-service" className="text-blue-600 hover:text-blue-800 hover:underline transition">Terms of Service</Link></li>
             </ul>
           </div>
@@ -157,48 +158,35 @@ export default function Footer() {
 
             {/* Authentic Partners Logos */}
             <div className="space-y-4">
-
-              {/* EXACT AUTHENTIC DSOM LOGO */}
-              <a 
-                href="https://dsom.in" 
-                target="_blank" 
-                rel="noopener noreferrer" 
-                className="flex flex-col items-start hover:opacity-95 transition no-underline"
+              {/* DSOM Logo */}
+              <a
+                href="https://dsom.in"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-block hover:opacity-95 transition no-underline"
+                title="DSOM - Dehradun School of Online Marketing"
               >
-                <div className="flex items-center gap-2">
-                  {/* 3D Shiny Blue Globe Sphere */}
-                  <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-blue-700 via-sky-400 to-cyan-200 shadow-md flex items-center justify-center border border-sky-300 relative overflow-hidden">
-                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_30%,rgba(255,255,255,0.8),transparent_60%)]" />
-                    <div className="w-6 h-6 border border-white/60 rounded-full" />
-                  </div>
-                  {/* Dark Blue DSOM Text */}
-                  <span className="text-2xl font-black text-[#1e3a8a] tracking-wider font-serif">
-                    DSOM
-                  </span>
-                </div>
-                {/* Yellow/Orange Banner Subtext */}
-                <div className="bg-[#f97316] text-white text-[9px] font-bold px-2 py-0.5 rounded-xs mt-1 tracking-tight">
-                  Dehradun School of Online Marketing
-                </div>
+                <img
+                  src="/dsom.png"
+                  alt="DSOM - Dehradun School of Online Marketing"
+                  className="h-12 sm:h-14 w-auto object-contain"
+                />
               </a>
 
-              {/* EXACT AUTHENTIC ADXVENTURE LOGO */}
-              <a 
-                href="https://adxventure.com" 
-                target="_blank" 
-                rel="noopener noreferrer" 
-                className="flex flex-col items-start hover:opacity-95 transition pt-1 no-underline"
+              {/* AdxVenture Logo */}
+              <a
+                href="https://adxventure.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block pt-1 hover:opacity-95 transition no-underline"
+                title="AdxVenture - Business to Brand"
               >
-                <div className="flex items-center text-xl sm:text-2xl font-black tracking-tight">
-                  <span className="text-black">Ad</span>
-                  <span className="text-[#007bff] font-extrabold mx-[1px]">x</span>
-                  <span className="bg-[#007bff] text-white px-1.5 py-0.5 rounded-xs font-black">Venture</span>
-                </div>
-                <span className="text-[10px] text-slate-700 font-semibold tracking-tight ml-0.5">
-                  Business to Brand
-                </span>
+                <img
+                  src="/adxventure.png"
+                  alt="AdxVenture - Business to Brand"
+                  className="h-11 sm:h-12 w-auto object-contain"
+                />
               </a>
-
             </div>
 
             {/* EXACT AUTHENTIC PAYMENT CARDS LOGOS ROW (MATCHING SCREENSHOT 2) */}

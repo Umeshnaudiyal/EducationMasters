@@ -349,7 +349,7 @@ export default function MediaLibraryModal({
         {/* Top Header: Title & WP Close Button */}
         <div className="px-4 py-2 bg-[#fcfcfc] border-b border-slate-300 flex items-center justify-between shrink-0">
           <h2 className="text-base font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <span>{targetType === 'featured' ? 'Featured Image' : 'Media Library'}</span>
+            <span>{targetType === 'ad' ? 'Select Ad Banner Image' : targetType === 'featured' ? 'Featured Image' : 'Media Library'}</span>
           </h2>
           <button
             type="button"
@@ -780,7 +780,7 @@ export default function MediaLibraryModal({
               disabled={!selectedMedia}
               className="px-4 py-1.5 bg-[#2271b1] hover:bg-[#135e96] disabled:opacity-40 text-white rounded text-xs font-bold transition-all shadow-2xs cursor-pointer active:scale-95 disabled:cursor-not-allowed"
             >
-              {targetType === 'featured' ? 'Set Featured Image' : 'Insert into Post'}
+              {targetType === 'ad' ? 'Use Selected Ad Image' : targetType === 'featured' ? 'Set Featured Image' : 'Insert into Post'}
             </button>
           </div>
         </div>

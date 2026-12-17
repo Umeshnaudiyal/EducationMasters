@@ -30,6 +30,12 @@ const admitCardSchema = new mongoose.Schema(
     description: { type: String, default: '' }, // Job Description (Full width editor)
     inst_down: { type: String, default: '' }, // Download Instructions (Left editor)
     inst_impl: { type: String, default: '' }, // Important Instructions (Right editor)
+    faqs: [
+      {
+        question: { type: String, default: '' },
+        answer: { type: String, default: '' },
+      },
+    ],
     
     // References
     author: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
@@ -59,6 +65,8 @@ const admitCardSchema = new mongoose.Schema(
       schema: { type: String, default: '' },
     },
     meta_id: { type: Number, default: 0 },
+    created_at: { type: String, index: true },
+    updated_at: { type: String },
   },
   {
     timestamps: true,
@@ -83,6 +91,8 @@ admitCardSchema.pre('save', function (next) {
   this.updatedAt = now;
   next();
 });
+
+admitCardSchema.index({ createdAt: -1, created_at: -1, _id: -1 });
 
 const AdmitCard = mongoose.models.AdmitCard || mongoose.model('AdmitCard', admitCardSchema);
 

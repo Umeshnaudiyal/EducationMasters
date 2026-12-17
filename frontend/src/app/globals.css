@@ -1,30 +1,46 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: var(--font-outfit), 'Outfit', var(--font-poppins), 'Poppins', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-sans: var(--font-inter), 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
 
 
 :root {
-  --font-outfit: 'Outfit', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-poppins: var(--font-outfit);
+  --font-inter: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-outfit: var(--font-inter);
+  --font-poppins: var(--font-inter);
   --background: #ffffff;
-  --foreground: #1e293b;
+  --foreground: #0f172a;
 }
 
 html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 88px;
   overflow-x: clip;
   max-width: 100vw;
   width: 100%;
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+}
+
+[id] {
+  scroll-margin-top: 88px;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-outfit), 'Outfit', system-ui, sans-serif;
+  font-family: var(--font-inter), 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+  font-weight: 400;
+  letter-spacing: -0.011em;
   overflow-x: clip;
   max-width: 100vw;
   width: 100%;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 /* Blueprint Grid Background matching hero */
@@ -245,6 +261,59 @@ body {
   background: #94a3b8;
 }
 
+/* Sleek Thin Scrollbar */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+/* Filter Container Scrollbar (No native arrow buttons, stops scroll chaining) */
+.filter-scrollbar {
+  overscroll-behavior: contain;
+}
+
+.filter-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.filter-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.filter-scrollbar::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+.filter-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+.filter-scrollbar::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 /* Hide scrollbar utility */
 .no-scrollbar::-webkit-scrollbar,
 .hide-scrollbar::-webkit-scrollbar {
@@ -257,6 +326,36 @@ body {
 .hide-scrollbar {
   -ms-overflow-style: none !important;
   scrollbar-width: none !important;
+}
+
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeInSoft {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-sheet-up {
+  animation: sheetSlideUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-fade-soft {
+  animation: fadeInSoft 0.2s ease-out both;
 }
 
 /* Blinking / Pulsing CTA Buttons for WhatsApp & Telegram */
@@ -298,4 +397,1378 @@ body {
 
 .animate-blink-telegram {
   animation: blink-telegram 1.3s ease-in-out infinite;
+}
+
+/* ==========================================================================
+   Professional Mock Test & Rich Text HTML Content Styling
+   ========================================================================== */
+.mock-test-html-content {
+  width: 100% !important;
+  max-width: 100% !important;
+  font-size: 0.9375rem;
+  line-height: 1.75;
+  color: #334155;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+.mock-test-html-content p {
+  margin-bottom: 1rem !important;
+  line-height: 1.75 !important;
+  color: #334155 !important;
+}
+
+.mock-test-html-content p:last-child {
+  margin-bottom: 0 !important;
+}
+
+.mock-test-html-content strong,
+.mock-test-html-content b {
+  font-weight: 700 !important;
+  color: #0f172a !important;
+}
+
+.mock-test-html-content h1,
+.mock-test-html-content h2,
+.mock-test-html-content h3,
+.mock-test-html-content h4,
+.mock-test-html-content h5,
+.mock-test-html-content h6 {
+  color: #0f172a !important;
+  font-weight: 700 !important;
+  line-height: 1.35 !important;
+  letter-spacing: -0.015em !important;
+}
+
+.mock-test-html-content h1 {
+  font-size: 1.375rem !important;
+  margin-top: 1.75rem !important;
+  margin-bottom: 0.75rem !important;
+}
+
+.mock-test-html-content h2 {
+  font-size: 1.2rem !important;
+  margin-top: 1.5rem !important;
+  margin-bottom: 0.65rem !important;
+}
+
+.mock-test-html-content h3 {
+  font-size: 1.05rem !important;
+  margin-top: 1.25rem !important;
+  margin-bottom: 0.5rem !important;
+}
+
+.mock-test-html-content h4,
+.mock-test-html-content h5,
+.mock-test-html-content h6 {
+  font-size: 0.9375rem !important;
+  margin-top: 1rem !important;
+  margin-bottom: 0.4rem !important;
+}
+
+/* Modern Professional Table Styling */
+.mock-test-html-content table {
+  width: 100% !important;
+  max-width: 100% !important;
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  margin-top: 1.25rem !important;
+  margin-bottom: 1.5rem !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 0.625rem !important;
+  overflow: hidden !important;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.04) !important;
+}
+
+.mock-test-html-content th {
+  background-color: #f1f5f9 !important;
+  color: #0f172a !important;
+  font-weight: 700 !important;
+  font-size: 0.8125rem !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.04em !important;
+  padding: 0.75rem 1rem !important;
+  border-bottom: 2px solid #cbd5e1 !important;
+  border-right: 1px solid #e2e8f0 !important;
+  text-align: left !important;
+}
+
+.mock-test-html-content th:last-child {
+  border-right: none !important;
+}
+
+.mock-test-html-content td {
+  padding: 0.75rem 1rem !important;
+  font-size: 0.875rem !important;
+  color: #334155 !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  border-right: 1px solid #e2e8f0 !important;
+  line-height: 1.55 !important;
+  background-color: #ffffff !important;
+  vertical-align: middle !important;
+}
+
+.mock-test-html-content td:last-child {
+  border-right: none !important;
+}
+
+.mock-test-html-content tr:last-child td {
+  border-bottom: none !important;
+}
+
+.mock-test-html-content tr:nth-child(even) td {
+  background-color: #f8fafc !important;
+}
+
+.mock-test-html-content tr:hover td {
+  background-color: #f1f5f9 !important;
+}
+
+/* Lists */
+.mock-test-html-content ul {
+  list-style-type: disc !important;
+  padding-left: 1.5rem !important;
+  margin-top: 0.6rem !important;
+  margin-bottom: 1rem !important;
+}
+
+.mock-test-html-content ol {
+  list-style-type: decimal !important;
+  padding-left: 1.5rem !important;
+  margin-top: 0.6rem !important;
+  margin-bottom: 1rem !important;
+}
+
+.mock-test-html-content li {
+  font-size: 0.9375rem !important;
+  line-height: 1.7 !important;
+  color: #334155 !important;
+  margin-bottom: 0.4rem !important;
+  padding-left: 0.25rem !important;
+}
+
+.mock-test-html-content li::marker {
+  color: #00c5d2 !important;
+}
+
+/* Links */
+.mock-test-html-content a {
+  color: #00a8cc !important;
+  text-decoration: underline !important;
+  font-weight: 600 !important;
+  transition: color 0.15s ease !important;
+}
+
+.mock-test-html-content a:hover {
+  color: #007d99 !important;
+}
+
+/* Blockquotes / Callouts */
+.mock-test-html-content blockquote {
+  border-left: 4px solid #00c5d2 !important;
+  background-color: #f0fdfa !important;
+  padding: 0.85rem 1.25rem !important;
+  border-radius: 0 0.5rem 0.5rem 0 !important;
+  margin: 1.25rem 0 !important;
+  color: #0f766e !important;
+  font-style: italic !important;
+}
+
+/* Code & Pre */
+.mock-test-html-content code {
+  background-color: #f1f5f9 !important;
+  color: #0f172a !important;
+  padding: 0.15rem 0.4rem !important;
+  border-radius: 0.25rem !important;
+  font-size: 0.8125rem !important;
+  border: 1px solid #e2e8f0 !important;
+  font-family: monospace !important;
+}
+
+/* Images */
+.mock-test-html-content img {
+  max-width: 100% !important;
+  height: auto !important;
+  border-radius: 0.5rem !important;
+  margin: 1.25rem auto !important;
+  display: block !important;
+}
+
+/* ==========================================================================
+   Google AdSense Layout Protection
+   Prevents uninvited Auto-Ads from rendering outside designated containers,
+   above the Header bar, or below/outside the Footer.
+   ========================================================================== */
+
+/* Prevent Google Auto-Ads from pushing the body down */
+body {
+  padding-top: 0 !important;
+}
+
+/* Hide auto-placed in-page ads injected by Google outside authorized slots */
+body>.google-auto-placed,
+body>ins.adsbygoogle:not(.dynamic-ad-slot ins),
+body>.adsbygoogle-noablate,
+footer~.google-auto-placed,
+footer~ins.adsbygoogle,
+footer~div[id^="aswift_"],
+.google-anno-skip .google-auto-placed {
+  display: none !important;
+}
+
+/* Hide rogue top anchor ads that stick above or push the header */
+ins.adsbygoogle[data-anchor-status="displayed"][style*="top: 0"],
+ins.adsbygoogle[data-anchor-status="displayed"][style*="top:0"],
+div.google-auto-placed[style*="top: 0"],
+div.google-auto-placed[style*="top:0"] {
+  display: none !important;
+}
+
+/* Ensure intentional dynamic ad slots are strictly contained */
+.dynamic-ad-slot {
+  position: relative;
+}
+
+/* Ensure AdSense units inside dynamic ad slots are cleanly centered and don't collapse */
+.dynamic-ad-slot ins.adsbygoogle {
+  display: block;
+  margin-left: auto;
+  margin-right: auto;
+  max-width: 100%;
+}
+
+/* Responsive AdSense units expand to full container width */
+.dynamic-ad-slot ins.adsbygoogle[data-ad-format] {
+  width: 100% !important;
+}
+
+/* ==========================================================================
+   Syllabus Dedicated Table & Editor Content Styles (Strictly Scoped)
+   Guarantees zero style leakage to Jobs, Admit Cards, Results, or Blogs
+   ========================================================================== */
+.syllabus-overview-table {
+  width: 100% !important;
+  max-width: 100% !important;
+  border-collapse: collapse !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  font-family: inherit !important;
+}
+
+.syllabus-overview-table thead tr,
+.syllabus-overview-table thead th {
+  background-color: #1e1346 !important;
+  color: #ffffff !important;
+}
+
+.syllabus-overview-table th {
+  background-color: #1e1346 !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  font-size: 0.875rem !important;
+  text-align: left !important;
+  padding: 0.65rem 1rem !important;
+  border: none !important;
+  border-bottom: 1px solid #2d1b66 !important;
+  border-right: 1px solid #2d1b66 !important;
+  letter-spacing: 0.01em !important;
+  line-height: 1.35 !important;
+}
+
+.syllabus-overview-table th:last-child {
+  border-right: none !important;
+}
+
+.syllabus-overview-table th * {
+  color: #ffffff !important;
+}
+
+.syllabus-overview-table td {
+  padding: 0.65rem 1rem !important;
+  font-size: 0.875rem !important;
+  color: #1e293b !important;
+  border: none !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  border-right: 1px solid #e2e8f0 !important;
+  line-height: 1.55 !important;
+  background-color: #ffffff !important;
+  vertical-align: middle !important;
+}
+
+.syllabus-overview-table td:last-child {
+  border-right: none !important;
+}
+
+.syllabus-overview-table tbody tr:last-child td {
+  border-bottom: none !important;
+}
+
+.syllabus-overview-table tbody tr:nth-child(even) td {
+  background-color: #f8fafc !important;
+}
+
+.syllabus-overview-table tbody tr:hover td {
+  background-color: #f1f5f9 !important;
+}
+
+/* Text Editor Tables inside Syllabus (Matches Syllabus Overview Table with dark #1e1346 header and crisp white text) */
+.syllabus-article-content table {
+  width: 100% !important;
+  max-width: 100% !important;
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  margin-top: 0.5rem !important;
+  margin-bottom: 0.5rem !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 0.75rem !important;
+  overflow: hidden !important;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.04) !important;
+  font-size: 0.8125rem !important;
+}
+
+.syllabus-article-content table thead tr,
+.syllabus-article-content table thead th,
+.syllabus-article-content table thead td,
+.syllabus-article-content table th,
+.syllabus-article-content table:not(:has(thead)):not(:has(th))>tbody>tr:first-child td,
+.syllabus-article-content table:not(:has(thead)):not(:has(th))>tr:first-child td {
+  background-color: #1e1346 !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  font-size: 0.8125rem !important;
+  padding: 0.625rem 1rem !important;
+  border: none !important;
+  border-bottom: 1px solid #2d1b66 !important;
+  border-right: 1px solid #2d1b66 !important;
+  letter-spacing: 0.025em !important;
+  line-height: 1.4 !important;
+  vertical-align: middle !important;
+  text-align: left !important;
+}
+
+.syllabus-article-content table thead *,
+.syllabus-article-content table th *,
+.syllabus-article-content table:not(:has(thead)):not(:has(th))>tbody>tr:first-child *,
+.syllabus-article-content table:not(:has(thead)):not(:has(th))>tr:first-child * {
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  font-size: 0.8125rem !important;
+  line-height: 1.4 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  text-align: left !important;
+}
+
+.syllabus-article-content table th,
+.syllabus-article-content table td {
+  text-align: left !important;
+  vertical-align: middle !important;
+}
+
+.syllabus-article-content table thead th:last-child,
+.syllabus-article-content table thead td:last-child,
+.syllabus-article-content table th:last-child,
+.syllabus-article-content table:not(:has(thead)):not(:has(th))>tbody>tr:first-child td:last-child,
+.syllabus-article-content table:not(:has(thead)):not(:has(th))>tr:first-child td:last-child {
+  border-right: none !important;
+}
+
+/* Prevent ANY background change on hover, click, or active state on the header */
+.syllabus-article-content table thead tr:hover,
+.syllabus-article-content table thead tr:hover th,
+.syllabus-article-content table thead tr:hover td,
+.syllabus-article-content table thead tr:active,
+.syllabus-article-content table th:hover,
+.syllabus-article-content table th:active,
+.syllabus-article-content table:not(:has(thead)):not(:has(th))>tbody>tr:first-child:hover td,
+.syllabus-article-content table:not(:has(thead)):not(:has(th))>tr:first-child:hover td {
+  background-color: #1e1346 !important;
+  color: #ffffff !important;
+}
+
+.syllabus-article-content table tbody tr td,
+.syllabus-article-content table td {
+  padding: 0.625rem 1rem !important;
+  font-size: 0.8125rem !important;
+  color: #334155 !important;
+  border: none !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  border-right: 1px solid #e2e8f0 !important;
+  line-height: 1.45 !important;
+  background-color: #ffffff !important;
+  vertical-align: middle !important;
+  text-align: left !important;
+}
+
+.syllabus-article-content table tbody tr td:first-child,
+.syllabus-article-content table tr td:first-child {
+  color: #1e293b !important;
+  font-weight: 500 !important;
+}
+
+.syllabus-article-content table tbody td *,
+.syllabus-article-content table td * {
+  font-size: 0.8125rem !important;
+  line-height: 1.45 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  text-align: left !important;
+  color: inherit !important;
+}
+
+.syllabus-article-content table tbody td strong,
+.syllabus-article-content table tbody td b,
+.syllabus-article-content table td strong,
+.syllabus-article-content table td b {
+  font-weight: 600 !important;
+  color: #0f172a !important;
+  font-size: 0.8125rem !important;
+}
+
+.syllabus-article-content table tbody tr td:last-child,
+.syllabus-article-content table td:last-child {
+  border-right: none !important;
+}
+
+.syllabus-article-content table tbody tr:last-child td,
+.syllabus-article-content table tr:last-child td {
+  border-bottom: none !important;
+}
+
+.syllabus-article-content table tbody tr:nth-child(even) td {
+  background-color: #f8fafc !important;
+}
+
+.syllabus-article-content table tbody tr:nth-child(odd) td {
+  background-color: #ffffff !important;
+}
+
+/* Hover ONLY on body rows, never on header */
+.syllabus-article-content table tbody tr:hover td {
+  background-color: #f1f5f9 !important;
+}
+
+/* Red button for Official Website and direct action links in syllabus tables */
+.syllabus-page-container table a.syllabus-table-pill,
+.syllabus-overview-table a.syllabus-table-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 0.375rem !important;
+  background-color: #dc2626 !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  font-size: 0.8125rem !important;
+  padding: 0.35rem 0.9rem !important;
+  border-radius: 0.375rem !important;
+  text-decoration: none !important;
+  transition: all 0.15s ease-in-out !important;
+  box-shadow: 0 1px 2px 0 rgba(220, 38, 38, 0.25) !important;
+}
+
+.syllabus-page-container table a.syllabus-table-pill:hover,
+.syllabus-overview-table a.syllabus-table-pill:hover {
+  background-color: #b91c1c !important;
+  transform: translateY(-1px) !important;
+  box-shadow: 0 4px 6px -1px rgba(220, 38, 38, 0.3) !important;
+}
+
+/* ==========================================================================
+   Syllabus Article Content Professional Typography & Readability
+   ========================================================================== */
+.syllabus-article-content {
+  font-size: 1.05rem !important;
+  line-height: 1.75 !important;
+  color: #1e293b !important;
+}
+
+.syllabus-article-content table p,
+.syllabus-article-content table td p,
+.syllabus-article-content table th p {
+  margin: 0 !important;
+  padding: 0 !important;
+  line-height: inherit !important;
+}
+
+.syllabus-article-content p:empty,
+.syllabus-article-content p:has(br:only-child) {
+  display: none !important;
+  margin: 0 !important;
+}
+
+.syllabus-article-content p {
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-bottom: 1.25rem !important;
+  line-height: 1.75 !important;
+  color: #1e293b !important;
+  font-size: 1.05rem !important;
+}
+
+.syllabus-article-content h2 {
+  font-size: 1.55rem !important;
+  font-weight: 700 !important;
+  color: #0f172a !important;
+  line-height: 1.35 !important;
+  letter-spacing: -0.015em !important;
+  margin-top: 1.75rem !important;
+  margin-bottom: 0.85rem !important;
+}
+
+.syllabus-article-content h3 {
+  font-size: 1.25rem !important;
+  font-weight: 600 !important;
+  color: #1e293b !important;
+  line-height: 1.4 !important;
+  margin-top: 1.35rem !important;
+  margin-bottom: 0.65rem !important;
+}
+
+.syllabus-article-content h4 {
+  font-size: 1.1rem !important;
+  font-weight: 600 !important;
+  color: #1e293b !important;
+  margin-top: 1.15rem !important;
+  margin-bottom: 0.5rem !important;
+}
+
+.syllabus-article-content strong,
+.syllabus-article-content b {
+  font-weight: 600 !important;
+  color: #0f172a !important;
+}
+
+.syllabus-article-content ul {
+  list-style-type: disc !important;
+  padding-left: 1.5rem !important;
+  margin-top: 0.5rem !important;
+  margin-bottom: 1.25rem !important;
+  font-size: 1.05rem !important;
+  line-height: 1.75 !important;
+  color: #1e293b !important;
+}
+
+.syllabus-article-content ol {
+  list-style-type: decimal !important;
+  padding-left: 1.5rem !important;
+  margin-top: 0.5rem !important;
+  margin-bottom: 1.25rem !important;
+  font-size: 1.05rem !important;
+  line-height: 1.75 !important;
+  color: #1e293b !important;
+}
+
+.syllabus-article-content li {
+  margin-bottom: 0.45rem !important;
+  line-height: 1.7 !important;
+}
+
+.syllabus-article-content a {
+  color: #2563eb !important;
+  text-decoration: underline !important;
+  font-weight: 500 !important;
+}
+
+/* ==========================================================================
+   Institutes Bottom Editorial Content (Non-boxed, Authoritative Readability)
+   ========================================================================== */
+.institute-editorial-content {
+  font-size: 0.96875rem;
+  line-height: 1.8;
+  color: #334155;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+.institute-editorial-content p:empty,
+.institute-editorial-content p:has(br:only-child) {
+  display: none;
+}
+
+.institute-editorial-content p {
+  margin-bottom: 1rem;
+  line-height: 1.8;
+  color: #334155;
+}
+
+.institute-editorial-content p:last-child {
+  margin-bottom: 0;
+}
+
+.institute-editorial-content h1,
+.institute-editorial-content h2,
+.institute-editorial-content h3,
+.institute-editorial-content h4 {
+  color: #0f172a;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+}
+
+.institute-editorial-content h2 {
+  font-size: 1.25rem;
+  margin-top: 1.75rem;
+  margin-bottom: 0.7rem;
+}
+
+.institute-editorial-content h3 {
+  font-size: 1.075rem;
+  margin-top: 1.35rem;
+  margin-bottom: 0.5rem;
+}
+
+.institute-editorial-content h4 {
+  font-size: 0.96875rem;
+  margin-top: 1.1rem;
+  margin-bottom: 0.4rem;
+}
+
+.institute-editorial-content strong,
+.institute-editorial-content b {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.institute-editorial-content ul {
+  list-style-type: disc;
+  padding-left: 1.4rem;
+  margin: 0.6rem 0 1.15rem;
+}
+
+.institute-editorial-content ol {
+  list-style-type: decimal;
+  padding-left: 1.4rem;
+  margin: 0.6rem 0 1.15rem;
+}
+
+.institute-editorial-content li {
+  margin-bottom: 0.42rem;
+  line-height: 1.72;
+  color: #334155;
+}
+
+.institute-editorial-content li::marker {
+  color: #ea580c;
+  font-weight: 600;
+}
+
+.institute-editorial-content a {
+  color: #2563eb;
+  text-decoration: underline;
+  font-weight: 500;
+}
+
+.institute-editorial-content a:hover {
+  color: #1d4ed8;
+}
+
+.institute-editorial-content blockquote {
+  border-left: 3px solid #f97316;
+  padding: 0.5rem 1rem;
+  margin: 1.25rem 0;
+  color: #475569;
+  font-style: italic;
+}
+
+.institute-editorial-content .institute-editorial-table-wrap {
+  width: 100% !important;
+  margin: 1.25rem 0 1.5rem !important;
+  border-radius: 0.75rem !important;
+  border: 1px solid rgba(203, 213, 225, 0.95) !important;
+  background-color: #ffffff !important;
+  overflow: hidden !important;
+  box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.05) !important;
+}
+
+.institute-editorial-content .institute-editorial-table-scroll {
+  width: 100% !important;
+  overflow-x: auto !important;
+}
+
+.institute-editorial-content figure.table {
+  width: 100% !important;
+  margin: 1.25rem 0 1.5rem !important;
+}
+
+.institute-editorial-content table {
+  width: 100% !important;
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  margin: 1.25rem 0 1.5rem !important;
+  font-size: 0.875rem !important;
+  border: 1px solid rgba(203, 213, 225, 0.95) !important;
+  border-radius: 0.75rem !important;
+  background-color: #ffffff !important;
+  overflow: hidden !important;
+  box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.05) !important;
+}
+
+.institute-editorial-content .institute-editorial-table-wrap table {
+  border: none !important;
+  border-radius: 0 !important;
+  border-collapse: collapse !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+}
+
+.institute-editorial-content table td {
+  padding: 0.72rem 1rem !important;
+  font-size: 0.875rem !important;
+  color: #1e293b !important;
+  font-weight: 500 !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+  vertical-align: middle !important;
+  border: none !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  border-right: 1px solid #e2e8f0 !important;
+  background-color: #ffffff !important;
+  transition: background-color 0.15s ease;
+}
+
+.institute-editorial-content table td strong,
+.institute-editorial-content table td b {
+  font-weight: 700 !important;
+  color: #0f172a !important;
+}
+
+.institute-editorial-content table tbody tr td:first-child,
+.institute-editorial-content table tr td:first-child {
+  font-weight: 600 !important;
+  color: #0f172a !important;
+}
+
+.institute-editorial-content table tbody tr td:last-child,
+.institute-editorial-content table td:last-child {
+  border-right: none !important;
+}
+
+.institute-editorial-content table tbody tr:last-child td,
+.institute-editorial-content table tr:last-child td {
+  border-bottom: none !important;
+}
+
+.institute-editorial-content table tbody tr:nth-child(odd) td {
+  background-color: #ffffff !important;
+}
+
+.institute-editorial-content table tbody tr:nth-child(even) td {
+  background-color: rgba(248, 250, 252, 0.75) !important;
+}
+
+.institute-editorial-content table tbody tr:hover td {
+  background-color: rgba(239, 246, 255, 0.45) !important;
+}
+
+.institute-editorial-content table thead tr th,
+.institute-editorial-content table thead tr td,
+.institute-editorial-content table th,
+.institute-editorial-content table:not(:has(thead)):not(:has(th))>tbody>tr:first-child>td,
+.institute-editorial-content table:not(:has(thead)):not(:has(th))>tr:first-child>td {
+  background-color: #0b63b6 !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.04em !important;
+  font-size: 0.75rem !important;
+  padding: 0.75rem 1rem !important;
+  text-align: left !important;
+  vertical-align: middle !important;
+  border: none !important;
+  border-bottom: 1px solid rgba(203, 213, 225, 0.9) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.22) !important;
+  line-height: 1.35 !important;
+}
+
+.institute-editorial-content table thead *,
+.institute-editorial-content table th *,
+.institute-editorial-content table:not(:has(thead)):not(:has(th))>tbody>tr:first-child *,
+.institute-editorial-content table:not(:has(thead)):not(:has(th))>tr:first-child * {
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  font-size: 0.75rem !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.04em !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.institute-editorial-content table thead th:last-child,
+.institute-editorial-content table thead td:last-child,
+.institute-editorial-content table th:last-child,
+.institute-editorial-content table:not(:has(thead)):not(:has(th))>tbody>tr:first-child>td:last-child,
+.institute-editorial-content table:not(:has(thead)):not(:has(th))>tr:first-child>td:last-child {
+  border-right: none !important;
+}
+
+.institute-editorial-content table thead tr:hover th,
+.institute-editorial-content table thead tr:hover td,
+.institute-editorial-content table th:hover,
+.institute-editorial-content table:not(:has(thead)):not(:has(th))>tbody>tr:first-child:hover>td,
+.institute-editorial-content table:not(:has(thead)):not(:has(th))>tr:first-child:hover>td {
+  background-color: #0b63b6 !important;
+  color: #ffffff !important;
+}
+
+.institute-editorial-content table td p,
+.institute-editorial-content table th p {
+  margin: 0 !important;
+  padding: 0 !important;
+  font-size: inherit !important;
+  line-height: inherit !important;
+  color: inherit !important;
+}
+
+.institute-editorial-content img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+  margin: 1.25rem 0;
+}
+
+/* Mock Test Mathematical Typography & Comprehension Tables */
+.mock-rich-content {
+  word-break: break-word;
+}
+
+.mock-rich-content p {
+  margin-bottom: 0.45rem;
+}
+
+.mock-rich-content p:last-child {
+  margin-bottom: 0;
+}
+
+.mock-rich-content table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.65rem 0;
+  font-size: 0.85em;
+  background-color: #ffffff;
+}
+
+.mock-rich-content th,
+.mock-rich-content td {
+  border: 1px solid #cbd5e1;
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.mock-rich-content th {
+  background-color: #f1f5f9;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.mock-rich-content ul {
+  list-style-type: disc;
+  padding-left: 1.25rem;
+  margin: 0.35rem 0;
+}
+
+.mock-rich-content ol {
+  list-style-type: decimal;
+  padding-left: 1.25rem;
+  margin: 0.35rem 0;
+}
+
+.math-expr {
+  font-family: Cambria, 'Times New Roman', Georgia, serif;
+  letter-spacing: 0.01em;
+}
+
+.math-inline {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1px;
+  vertical-align: middle;
+  line-height: 1.3;
+}
+
+.math-block {
+  display: block;
+  margin: 0.65rem 0;
+  text-align: center;
+  font-size: 1.08em;
+}
+
+.math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  margin: 0 0.18em;
+  text-align: center;
+  line-height: 1.15;
+}
+
+.math-num {
+  display: block;
+  padding: 0 0.25em 0.12em;
+  border-bottom: 1.25px solid currentColor;
+  font-size: 0.92em;
+}
+
+.math-den {
+  display: block;
+  padding: 0.12em 0.25em 0;
+  font-size: 0.92em;
+}
+
+.math-frac.math-binom .math-num {
+  border-bottom: none;
+}
+
+.math-sqrt {
+  display: inline-flex;
+  align-items: baseline;
+  vertical-align: middle;
+  margin: 0 0.1em;
+}
+
+.math-root-idx {
+  font-size: 0.65em;
+  margin-right: -0.15em;
+  vertical-align: super;
+}
+
+.math-sqrt-sign {
+  font-size: 1.15em;
+  line-height: 1;
+  margin-right: 1px;
+}
+
+.math-sqrt-body {
+  border-top: 1.25px solid currentColor;
+  padding: 0.06em 0.2em 0;
+  display: inline-block;
+}
+
+.math-overline {
+  border-top: 1.25px solid currentColor;
+  padding-top: 0.05em;
+  display: inline-block;
+}
+
+.math-accent {
+  position: relative;
+  display: inline-block;
+}
+
+.math-accent-mark {
+  position: absolute;
+  top: -0.55em;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.7em;
+  line-height: 1;
+}
+
+.math-var {
+  font-style: italic;
+}
+
+.math-fn,
+.math-rm,
+.math-num-lit {
+  font-style: normal;
+}
+
+.math-op {
+  margin: 0 0.14em;
+}
+
+.math-sup,
+.math-sub {
+  font-size: 0.74em;
+  line-height: 0;
+}
+
+.math-matrix {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  padding: 0 0.25em;
+}
+
+.math-matrix.math-pmatrix {
+  border-left: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  border-radius: 6px / 18px;
+}
+
+.math-matrix.math-bmatrix {
+  border-left: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+}
+
+.math-matrix.math-vmatrix {
+  border-left: 1.25px solid currentColor;
+  border-right: 1.25px solid currentColor;
+}
+
+.math-matrix table {
+  border: none !important;
+  margin: 0 !important;
+  background: transparent !important;
+  width: auto !important;
+}
+
+.math-matrix td {
+  border: none !important;
+  padding: 0.1em 0.35em !important;
+  text-align: center !important;
+}
+
+/* ==========================================================================
+   State Overview Page - Bottom Rich Text Editor ("About State") Only
+   Strictly scoped to .state-about-editor-content
+   ========================================================================== */
+.state-about-editor-content {
+  width: 100%;
+  max-width: 100%;
+  font-size: 0.975rem;
+  line-height: 1.78;
+  color: #334155;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+.state-about-editor-content p:empty,
+.state-about-editor-content p:has(br:only-child) {
+  display: none !important;
+  margin: 0 !important;
+}
+
+.state-about-editor-content p {
+  width: 100% !important;
+  max-width: 100% !important;
+  font-size: 0.975rem !important;
+  line-height: 1.78 !important;
+  color: #334155 !important;
+  margin-top: 0 !important;
+  margin-bottom: 1rem !important;
+}
+
+.state-about-editor-content p span,
+.state-about-editor-content li span {
+  font-size: inherit !important;
+  line-height: inherit !important;
+}
+
+.state-about-editor-content h2 {
+  font-size: 1.25rem !important;
+  font-weight: 700 !important;
+  color: #0f172a !important;
+  line-height: 1.38 !important;
+  letter-spacing: -0.015em !important;
+  margin-top: 1.75rem !important;
+  margin-bottom: 0.65rem !important;
+}
+
+.state-about-editor-content>h2:first-child {
+  margin-top: 0.25rem !important;
+}
+
+.state-about-editor-content h2 * {
+  font-size: inherit !important;
+  font-weight: 700 !important;
+  color: inherit !important;
+  line-height: inherit !important;
+}
+
+.state-about-editor-content h3 {
+  font-size: 1.075rem !important;
+  font-weight: 700 !important;
+  color: #0f172a !important;
+  line-height: 1.45 !important;
+  margin-top: 1.35rem !important;
+  margin-bottom: 0.55rem !important;
+}
+
+.state-about-editor-content h3 * {
+  font-size: inherit !important;
+  font-weight: 700 !important;
+  color: inherit !important;
+}
+
+.state-about-editor-content h4 {
+  font-size: 1rem !important;
+  font-weight: 600 !important;
+  color: #1e293b !important;
+  margin-top: 1.15rem !important;
+  margin-bottom: 0.45rem !important;
+}
+
+.state-about-editor-content strong,
+.state-about-editor-content b {
+  font-weight: 700 !important;
+  color: #0f172a !important;
+}
+
+.state-about-editor-content ul {
+  list-style-type: disc !important;
+  padding-left: 1.5rem !important;
+  margin-top: 0.4rem !important;
+  margin-bottom: 1.15rem !important;
+  font-size: 0.975rem !important;
+  color: #334155 !important;
+}
+
+.state-about-editor-content ol {
+  list-style-type: decimal !important;
+  padding-left: 1.5rem !important;
+  margin-top: 0.4rem !important;
+  margin-bottom: 1.15rem !important;
+  font-size: 0.975rem !important;
+  color: #334155 !important;
+}
+
+.state-about-editor-content li {
+  margin-bottom: 0.45rem !important;
+  line-height: 1.72 !important;
+  font-size: 0.975rem !important;
+  color: #334155 !important;
+}
+
+.state-about-editor-content li::marker {
+  color: #000000 !important;
+  font-weight: 700 !important;
+}
+
+.state-about-editor-content a {
+  color: #0b63b6 !important;
+  text-decoration: underline !important;
+  font-weight: 600 !important;
+}
+
+.state-about-editor-content a:hover {
+  color: #095195 !important;
+}
+
+.state-about-editor-content blockquote {
+  border-left: 3.5px solid #0b63b6 !important;
+  background-color: #f8fafc !important;
+  padding: 0.85rem 1.1rem !important;
+  margin: 1.25rem 0 !important;
+  border-radius: 0 0.625rem 0.625rem 0 !important;
+  color: #334155 !important;
+}
+
+.state-about-editor-content img {
+  max-width: 100% !important;
+  height: auto !important;
+  border-radius: 0.75rem !important;
+  margin: 1.25rem auto !important;
+  display: block !important;
+  border: 1px solid #e2e8f0;
+}
+
+/* Editor Tables matching State 2026 Highlights Table (.rounded-xl border-slate-300/90 + #0b63b6 header) */
+.state-about-editor-content .state-about-table-wrap {
+  width: 100% !important;
+  margin: 1.35rem 0 !important;
+  border-radius: 0.75rem !important;
+  border: 1px solid rgba(203, 213, 225, 0.9) !important;
+  background-color: #ffffff !important;
+  overflow: hidden !important;
+  box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.04) !important;
+}
+
+.state-about-editor-content .state-about-table-scroll {
+  width: 100% !important;
+  overflow-x: auto !important;
+}
+
+.state-about-editor-content figure.table {
+  width: 100% !important;
+  margin: 1.35rem 0 !important;
+}
+
+.state-about-editor-content table {
+  width: 100% !important;
+  border-collapse: collapse !important;
+  margin: 0 !important;
+  font-size: 0.875rem !important;
+  background-color: #ffffff !important;
+}
+
+.state-about-editor-content .state-about-table-wrap table {
+  border: none !important;
+}
+
+.state-about-editor-content table td {
+  padding: 0.75rem 1rem !important;
+  font-size: 0.875rem !important;
+  color: #0f172a !important;
+  font-weight: 500 !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+  vertical-align: middle !important;
+  border: none !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  border-right: 1px solid #e2e8f0 !important;
+  background-color: #ffffff !important;
+  transition: background-color 0.15s ease;
+}
+
+.state-about-editor-content table tbody tr td:first-child,
+.state-about-editor-content table tr td:first-child {
+  font-weight: 600 !important;
+  color: #334155 !important;
+}
+
+.state-about-editor-content table tbody tr td:last-child,
+.state-about-editor-content table td:last-child {
+  border-right: none !important;
+}
+
+.state-about-editor-content table tbody tr:last-child td,
+.state-about-editor-content table tr:last-child td {
+  border-bottom: none !important;
+}
+
+.state-about-editor-content table tbody tr:nth-child(odd) td {
+  background-color: #ffffff !important;
+}
+
+.state-about-editor-content table tbody tr:nth-child(even) td {
+  background-color: rgba(248, 250, 252, 0.65) !important;
+}
+
+.state-about-editor-content table tbody tr:hover td {
+  background-color: rgba(239, 246, 255, 0.4) !important;
+}
+
+.state-about-editor-content table thead tr th,
+.state-about-editor-content table thead tr td,
+.state-about-editor-content table th,
+.state-about-editor-content table:not(:has(thead)):not(:has(th))>tbody>tr:first-child>td,
+.state-about-editor-content table:not(:has(thead)):not(:has(th))>tr:first-child>td {
+  background-color: #0b63b6 !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.05em !important;
+  font-size: 0.75rem !important;
+  padding: 0.75rem 1rem !important;
+  text-align: left !important;
+  vertical-align: middle !important;
+  border: none !important;
+  border-bottom: 1px solid rgba(203, 213, 225, 0.9) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.2) !important;
+  line-height: 1.35 !important;
+}
+
+.state-about-editor-content table thead *,
+.state-about-editor-content table th *,
+.state-about-editor-content table:not(:has(thead)):not(:has(th))>tbody>tr:first-child *,
+.state-about-editor-content table:not(:has(thead)):not(:has(th))>tr:first-child * {
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  font-size: 0.75rem !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.05em !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.state-about-editor-content table thead th:last-child,
+.state-about-editor-content table thead td:last-child,
+.state-about-editor-content table th:last-child,
+.state-about-editor-content table:not(:has(thead)):not(:has(th))>tbody>tr:first-child>td:last-child,
+.state-about-editor-content table:not(:has(thead)):not(:has(th))>tr:first-child>td:last-child {
+  border-right: none !important;
+}
+
+.state-about-editor-content table thead tr:hover th,
+.state-about-editor-content table thead tr:hover td,
+.state-about-editor-content table th:hover,
+.state-about-editor-content table:not(:has(thead)):not(:has(th))>tbody>tr:first-child:hover>td,
+.state-about-editor-content table:not(:has(thead)):not(:has(th))>tr:first-child:hover>td {
+  background-color: #0b63b6 !important;
+  color: #ffffff !important;
+}
+
+.state-about-editor-content table td p,
+.state-about-editor-content table th p {
+  margin: 0 !important;
+  padding: 0 !important;
+  font-size: inherit !important;
+  line-height: inherit !important;
+  color: inherit !important;
+}
+
+.state-about-editor-content.course-guide-content table td {
+  padding: 0.45rem 0.85rem !important;
+}
+
+.state-about-editor-content.course-guide-content table thead tr th,
+.state-about-editor-content.course-guide-content table thead tr td,
+.state-about-editor-content.course-guide-content table th,
+.state-about-editor-content.course-guide-content table:not(:has(thead)):not(:has(th))>tbody>tr:first-child>td,
+.state-about-editor-content.course-guide-content table:not(:has(thead)):not(:has(th))>tr:first-child>td {
+  padding: 0.5rem 0.85rem !important;
+}
+
+/* Match Top Description expanded typography to collapsed 14px (text-sm) editorial size */
+.state-about-editor-content.state-top-expanded,
+.state-about-editor-content.state-top-expanded p,
+.state-about-editor-content.state-top-expanded ul,
+.state-about-editor-content.state-top-expanded ol,
+.state-about-editor-content.state-top-expanded li,
+.state-about-editor-content.state-top-expanded blockquote {
+  font-size: 0.875rem !important;
+  line-height: 1.625 !important;
+}
+
+.state-about-editor-content.state-top-expanded p {
+  margin-bottom: 0.65rem !important;
+}
+
+.state-about-editor-content.state-top-expanded p:last-child {
+  margin-bottom: 0 !important;
+}
+
+.state-about-editor-content.state-top-expanded h2 {
+  font-size: 1.05rem !important;
+  margin-top: 1rem !important;
+  margin-bottom: 0.45rem !important;
+}
+
+.state-about-editor-content.state-top-expanded h3 {
+  font-size: 0.95rem !important;
+  margin-top: 0.85rem !important;
+  margin-bottom: 0.35rem !important;
+}
+
+.state-about-editor-content.state-top-expanded h4 {
+  font-size: 0.875rem !important;
+  margin-top: 0.7rem !important;
+  margin-bottom: 0.3rem !important;
+}
+
+/* Calculator pages editorial table green header & external border override */
+.state-about-editor-content.tool-editor-green-table table {
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 0.5rem !important;
+  overflow: hidden !important;
+}
+
+.state-about-editor-content.tool-editor-green-table table thead tr th,
+.state-about-editor-content.tool-editor-green-table table thead tr td,
+.state-about-editor-content.tool-editor-green-table table th,
+.state-about-editor-content.tool-editor-green-table table:not(:has(thead)):not(:has(th))>tbody>tr:first-child>td,
+.state-about-editor-content.tool-editor-green-table table:not(:has(thead)):not(:has(th))>tr:first-child>td {
+  background-color: #00896b !important;
+}
+
+.state-about-editor-content.tool-editor-green-table table tbody tr:hover td {
+  background-color: rgba(235, 249, 245, 0.45) !important;
 }

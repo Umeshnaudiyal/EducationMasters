@@ -2,6 +2,9 @@ import React from 'react';
 import { notFound } from 'next/navigation';
 import ExamSubDirectoryClient from './ExamSubDirectoryClient';
 import { BACKEND_URL } from '@/utils/api';
+import { stripTitleBrandSuffix } from '@/utils/seo';
+
+export const dynamic = 'force-dynamic';
 
 export async function generateMetadata({ params }) {
   const { slug } = await params;
@@ -14,15 +17,16 @@ export async function generateMetadata({ params }) {
 
     if (!data.success || !data.data) {
       return {
-        title: 'Mock Test Series | Education Masters',
+        title: 'Mock Test Series',
         description: 'Practice online mock tests based on latest patterns.',
       };
     }
 
     const exam = data.data;
-    const metaTitle =
+    const metaTitle = stripTitleBrandSuffix(
       exam.seo?.meta_title ||
-      `${exam.name} Mock Test Series 2026 - Online Practice Papers & Tests | Education Masters`;
+      `${exam.name} Mock Test Series 2026 - Online Practice Papers & Tests`
+    );
     const metaDescription =
       exam.seo?.meta_description ||
       `Practice ${exam.name} online mock tests based on the latest 2026 syllabus & pattern. Attempt free full-length tests, sectional quizzes, and get instant All India Rank.`;
@@ -42,22 +46,23 @@ export async function generateMetadata({ params }) {
         type: 'website',
         ...(exam.banner_image || exam.image
           ? {
-              images: [
-                {
-                  url: exam.banner_image || exam.image,
-                  width: 1200,
-                  height: 630,
-                  alt: exam.name,
-                },
-              ],
-            }
+            images: [
+              {
+                url: exam.banner_image || exam.image,
+                width: 1200,
+                height: 630,
+                alt: exam.name,
+              },
+            ],
+          }
           : {}),
       },
     };
   } catch (err) {
+    if (err?.digest === 'DYNAMIC_SERVER_USAGE') throw err;
     console.error('Error generating metadata for exam sub-directory:', err);
     return {
-      title: 'Mock Test Series | Education Masters',
+      title: 'Mock Test Series',
       description: 'Practice online mock tests based on latest patterns.',
     };
   }
@@ -84,6 +89,7 @@ async function getExamDirectoryData(slug) {
       subjects: subjectsData.success ? subjectsData.data || [] : [],
     };
   } catch (err) {
+    if (err?.digest === 'DYNAMIC_SERVER_USAGE') throw err;
     console.error('Error fetching exam directory data:', err);
     return null;
   }

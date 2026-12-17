@@ -8,6 +8,11 @@ import {
   resolveDepartmentId,
   sanitizeObjectId,
 } from '../utils/resolveReferences.js';
+import {
+  applyListStatusFilter,
+  canViewDoc,
+} from '../utils/publishFilter.js';
+import { buildStateEntityFilter } from '../utils/stateFilter.js';
 
 export const getAdmitCards = async (req, res, next) => {
   try {
@@ -17,34 +22,33 @@ export const getAdmitCards = async (req, res, next) => {
 
     const query = {};
 
-    // Status Tab Filter
-    if (req.query.status && req.query.status !== 'all') {
-      if (req.query.status === 'published' || req.query.status === 'publish') {
-        query.status = { $in: ['publish', 'published', 'active'] };
-      } else if (req.query.status === 'draft') {
-        query.status = 'draft';
-      } else if (req.query.status === 'pending') {
-        query.status = { $in: ['pending', 'pending_review'] };
-      } else if (req.query.status === 'trash') {
-        query.status = 'trash';
-      } else {
-        query.status = req.query.status;
-      }
-    } else {
-      // Default: exclude trashed admit cards on 'all'
-      query.status = { $ne: 'trash' };
-    }
+    // Status Tab Filter (Public callers strictly receive published admit cards)
+    applyListStatusFilter(req, query);
 
     // Search Filter
     if (req.query.search) {
       const searchRegex = { $regex: req.query.search, $options: 'i' };
-      query.$or = [
-        { title: searchRegex },
-        { post: searchRegex },
-        { slug: searchRegex },
-        { dept: searchRegex },
-        { desig: searchRegex },
-      ];
+      const searchFilter = {
+        $or: [
+          { title: searchRegex },
+          { post: searchRegex },
+          { slug: searchRegex },
+          { dept: searchRegex },
+          { desig: searchRegex },
+        ],
+      };
+      query.$and = query.$and ? [...query.$and, searchFilter] : [searchFilter];
+    }
+
+    // State Filter
+    if (req.query.state && String(req.query.state).toLowerCase() !== 'all') {
+      const stateEntityFilter = await buildStateEntityFilter(req.query.state, {
+        deptFields: ['dept'],
+        extraTextFields: ['title', 'desig', 'post'],
+      });
+      if (stateEntityFilter) {
+        query.$and = query.$and ? [...query.$and, stateEntityFilter] : [stateEntityFilter];
+      }
     }
 
     // Author Scoping (Authors only see their own admit cards)
@@ -83,7 +87,7 @@ export const getAdmitCards = async (req, res, next) => {
         .populate('country', 'name slug code')
         .populate('state', 'name slug')
         .populate('department', 'name slug')
-        .sort({ created_at: -1, sql_id: -1, _id: -1 })
+        .sort({ createdAt: -1, created_at: -1, _id: -1 })
         .skip(skip)
         .limit(limit)
         .lean(),
@@ -127,7 +131,7 @@ export const getAdmitCardBySlug = async (req, res, next) => {
       .populate('state', 'name slug')
       .populate('department', 'name slug');
 
-    if (!admitCard) {
+    if (!admitCard || !canViewDoc(req, admitCard)) {
       return res.status(404).json({ success: false, message: 'Admit Card post not found' });
     }
 
@@ -216,6 +220,27 @@ export const createAdmitCard = async (req, res, next) => {
       }
     });
 
+    if (req.body.faqs !== undefined) {
+      let parsedFaqs = req.body.faqs;
+      if (typeof parsedFaqs === 'string') {
+        try {
+          parsedFaqs = JSON.parse(parsedFaqs);
+        } catch (e) {
+          parsedFaqs = [];
+        }
+      }
+      if (Array.isArray(parsedFaqs)) {
+        req.body.faqs = parsedFaqs
+          .filter((f) => f && typeof f === 'object' && (f.question || f.answer))
+          .map((f) => ({
+            question: String(f.question || '').trim(),
+            answer: String(f.answer || '').trim(),
+          }));
+      } else {
+        req.body.faqs = [];
+      }
+    }
+
     // Resolve country, state and department ObjectId if strings passed
     if (req.body.country !== undefined) {
       req.body.country = await resolveCountryId(req.body.country);
@@ -271,6 +296,11 @@ export const createAdmitCard = async (req, res, next) => {
         req.body.user_id = req.user.sql_id || undefined;
       }
     }
+
+    const now = new Date();
+    const dateStr = now.toISOString().replace('T', ' ').slice(0, 19);
+    if (!req.body.created_at) req.body.created_at = dateStr;
+    req.body.updated_at = dateStr;
 
     const admitCard = await AdmitCard.create(req.body);
     res.status(201).json({ success: true, message: 'Admit Card created successfully', data: admitCard });
@@ -383,6 +413,27 @@ export const updateAdmitCard = async (req, res, next) => {
       }
     });
 
+    if (req.body.faqs !== undefined) {
+      let parsedFaqs = req.body.faqs;
+      if (typeof parsedFaqs === 'string') {
+        try {
+          parsedFaqs = JSON.parse(parsedFaqs);
+        } catch (e) {
+          parsedFaqs = [];
+        }
+      }
+      if (Array.isArray(parsedFaqs)) {
+        req.body.faqs = parsedFaqs
+          .filter((f) => f && typeof f === 'object' && (f.question || f.answer))
+          .map((f) => ({
+            question: String(f.question || '').trim(),
+            answer: String(f.answer || '').trim(),
+          }));
+      } else {
+        req.body.faqs = [];
+      }
+    }
+
     // Resolve country, state and department ObjectId if strings passed
     if (req.body.country !== undefined) {
       req.body.country = await resolveCountryId(req.body.country);
@@ -412,6 +463,8 @@ export const updateAdmitCard = async (req, res, next) => {
     if (req.body.featured_media !== undefined) {
       req.body.featured_media = sanitizeObjectId(req.body.featured_media);
     }
+
+    req.body.updated_at = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
     const admitCard = await AdmitCard.findByIdAndUpdate(
       existingAdmitCard._id,

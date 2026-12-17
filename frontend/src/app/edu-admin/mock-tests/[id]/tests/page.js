@@ -20,6 +20,7 @@ import {
   Sparkles,
   Search,
   Filter,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { getAuthToken } from '@/utils/auth';
 import DeleteConfirmModal from '@/components/admin/DeleteConfirmModal';
@@ -31,7 +32,7 @@ const API_BASE = BACKEND_URL;
 export default function SeriesTestsManagePage() {
   const params = useParams();
   const seriesId = params?.id;
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
 
   const [series, setSeries] = useState(null);
   const [tests, setTests] = useState([]);
@@ -47,13 +48,21 @@ export default function SeriesTestsManagePage() {
 
   const [serverMessage, setServerMessage] = useState(null);
   const [deleteModal, setDeleteModal] = useState({ isOpen: false, item: null, isLoading: false, isBulk: false });
+  const [togglingId, setTogglingId] = useState(null);
 
   // Fetch Series & Tests
   const fetchData = useCallback(async () => {
-    if (!seriesId) return;
+    if (!seriesId || sessionStatus === 'loading') return;
     try {
       setLoading(true);
-      const res = await fetch(`${API_BASE}/apis/v1/mock-test-series/${seriesId}`);
+      const token = getAuthToken(session);
+      const res = await fetch(`${API_BASE}/apis/v1/mock-test-series/${seriesId}`, {
+        cache: 'no-store',
+        headers: {
+          'x-bypass-cache': '1',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
       const data = await res.json();
       if (data.success && data.data) {
         setSeries(data.data);
@@ -67,7 +76,7 @@ export default function SeriesTestsManagePage() {
     } finally {
       setLoading(false);
     }
-  }, [seriesId]);
+  }, [seriesId, session, sessionStatus]);
 
   useEffect(() => {
     fetchData();
@@ -131,6 +140,51 @@ export default function SeriesTestsManagePage() {
       toast.error(errMsg);
     } finally {
       setBulkLoading(false);
+    }
+  };
+
+  // Direct Toggle Single Test Status (Published <-> Draft)
+  const handleToggleStatus = async (test) => {
+    if (togglingId) return;
+    const isCurrentlyPublished = (test.status || '').toLowerCase().includes('pub');
+    const nextStatus = isCurrentlyPublished ? 'Draft' : 'Published';
+
+    // Optimistic UI update
+    setTests((prev) =>
+      prev.map((t) => (t._id === test._id ? { ...t, status: nextStatus } : t))
+    );
+    setTogglingId(test._id);
+
+    try {
+      const token = getAuthToken(session);
+      const res = await fetch(`${API_BASE}/apis/v1/mock-tests/${test._id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+
+      const data = await res.json();
+      if (res.ok && data.success) {
+        toast.success(`"${test.title}" marked as ${nextStatus}.`);
+      } else {
+        // Revert on failure
+        setTests((prev) =>
+          prev.map((t) => (t._id === test._id ? { ...t, status: test.status } : t))
+        );
+        toast.error(data.message || 'Failed to update test status.');
+      }
+    } catch (err) {
+      console.error('Toggle status error:', err);
+      // Revert on network error
+      setTests((prev) =>
+        prev.map((t) => (t._id === test._id ? { ...t, status: test.status } : t))
+      );
+      toast.error('Network error toggling test status.');
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -422,10 +476,17 @@ export default function SeriesTestsManagePage() {
                         {/* Inline Actions */}
                         <div className="flex items-center gap-1 text-[11px] text-slate-400 pt-1">
                           <Link
+                            href={`/edu-admin/mock-tests/${seriesId}/tests/${test._id}/edit?tab=mock_questions`}
+                            className="text-emerald-700 font-semibold hover:underline"
+                          >
+                            Sectional Question Bank
+                          </Link>
+                          <span>|</span>
+                          <Link
                             href={`/edu-admin/mock-tests/${seriesId}/tests/${test._id}/edit`}
                             className="text-[#0073aa] hover:underline font-normal"
                           >
-                            Edit & Allocate Questions
+                            Edit
                           </Link>
                           <span>|</span>
                           <Link
@@ -455,7 +516,7 @@ export default function SeriesTestsManagePage() {
 
                       <td className="p-3 text-center">
                         <Link
-                          href={`/edu-admin/mock-tests/${seriesId}/tests/${test._id}/edit?tab=questions`}
+                          href={`/edu-admin/mock-tests/${seriesId}/tests/${test._id}/edit?tab=mock_questions`}
                           className="inline-flex items-center gap-1 font-bold text-slate-800 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded transition-colors"
                         >
                           <BookOpen size={11} className="text-[#2271b1]" />
@@ -485,14 +546,45 @@ export default function SeriesTestsManagePage() {
                       </td>
 
                       <td className="p-3 text-center">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${(test.status || '').toLowerCase().includes('pub')
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
-                            }`}
-                        >
-                          {test.status || 'Published'}
-                        </span>
+                        {(() => {
+                          const isPublished = (test.status || '').toLowerCase().includes('pub');
+                          const isToggling = togglingId === test._id;
+
+                          return (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={isPublished}
+                              disabled={isToggling}
+                              onClick={() => handleToggleStatus(test)}
+                              className={`group inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all shadow-2xs cursor-pointer select-none disabled:opacity-60 disabled:cursor-wait ${
+                                isPublished
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100/90 hover:border-emerald-400 active:scale-95'
+                                  : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100/90 hover:border-amber-400 active:scale-95'
+                              }`}
+                              title={`Status: ${isPublished ? 'Published' : 'Draft'} (Click to toggle)`}
+                            >
+                              {/* Switch Track & Knob */}
+                              <span
+                                className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors duration-200 ease-in-out ${
+                                  isPublished ? 'bg-emerald-600' : 'bg-slate-300'
+                                }`}
+                              >
+                                {isToggling ? (
+                                  <Loader2 size={10} className="absolute inset-0 m-auto animate-spin text-white" />
+                                ) : (
+                                  <span
+                                    className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition duration-200 ease-in-out ${
+                                      isPublished ? 'translate-x-3.5' : 'translate-x-0.5'
+                                    }`}
+                                  />
+                                )}
+                              </span>
+
+                              <span className="capitalize">{isPublished ? 'Published' : 'Draft'}</span>
+                            </button>
+                          );
+                        })()}
                       </td>
                     </tr>
                   );

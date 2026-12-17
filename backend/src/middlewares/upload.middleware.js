@@ -71,3 +71,38 @@ export const upload = multer({
   fileFilter,
   limits: { fileSize: MAX_FILE_SIZE_BYTES }, // 200 KB limit
 });
+
+// File filter for documents (PDF, DOC, DOCX, ZIP)
+const documentFileFilter = (req, file, cb) => {
+  const allowedExtensions = ['.pdf', '.doc', '.docx', '.zip'];
+  const ext = path.extname(file.originalname).toLowerCase();
+  const mimeType = (file.mimetype || '').toLowerCase();
+
+  const isExtValid = allowedExtensions.includes(ext);
+  const isMimeValid =
+    mimeType === 'application/pdf' ||
+    mimeType.includes('pdf') ||
+    mimeType.includes('document') ||
+    mimeType.includes('word') ||
+    mimeType.includes('zip') ||
+    allowedExtensions.some((e) => mimeType.includes(e.replace('.', '')));
+
+  if (isExtValid || isMimeValid) {
+    cb(null, true);
+  } else {
+    cb(
+      new Error(
+        `Invalid file format "${ext || file.originalname}". Allowed formats: PDF, DOC, DOCX, ZIP.`
+      ),
+      false
+    );
+  }
+};
+
+export const MAX_DOC_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB limit for documents/PDFs
+
+export const uploadDocument = multer({
+  storage,
+  fileFilter: documentFileFilter,
+  limits: { fileSize: MAX_DOC_SIZE_BYTES },
+});

@@ -61,9 +61,7 @@ export const formatDuration = (totalSeconds) => {
   return parts.join(' ') || '1 sec';
 };
 
-/**
- * Extract simple device name from User-Agent string
- */
+
 export const parseUserAgentDevice = (ua = '') => {
   if (!ua) return 'Desktop';
   const lower = ua.toLowerCase();

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
@@ -13,6 +13,7 @@ import {
   Landmark,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Loader2,
   CheckCircle2,
   AlertCircle,
@@ -20,6 +21,15 @@ import {
   X,
   ExternalLink,
   Briefcase,
+  BookOpen,
+  Building2,
+  SlidersHorizontal,
+  Ticket,
+  BarChart3,
+  FileText,
+  Newspaper,
+  GraduationCap,
+  CalendarDays,
 } from 'lucide-react';
 import DeleteConfirmModal from '@/components/admin/DeleteConfirmModal';
 import { getImageUrl } from '@/utils/image';
@@ -53,8 +63,50 @@ export default function StatesListPage() {
   const [itemToDelete, setItemToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
-  // Notifications
+  // Notifications & Action Dropdown
   const [serverMessage, setServerMessage] = useState(null);
+  const [actionMenu, setActionMenu] = useState(null); // { stateItem, top, right, openUp }
+  const actionMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!actionMenu) return undefined;
+    const handleDismiss = (e) => {
+      if (actionMenuRef.current && actionMenuRef.current.contains(e.target)) return;
+      setActionMenu(null);
+    };
+    const handleClose = () => setActionMenu(null);
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setActionMenu(null);
+    };
+    document.addEventListener('mousedown', handleDismiss);
+    document.addEventListener('keydown', handleKey);
+    window.addEventListener('scroll', handleClose, true);
+    window.addEventListener('resize', handleClose);
+    return () => {
+      document.removeEventListener('mousedown', handleDismiss);
+      document.removeEventListener('keydown', handleKey);
+      window.removeEventListener('scroll', handleClose, true);
+      window.removeEventListener('resize', handleClose);
+    };
+  }, [actionMenu]);
+
+  const handleToggleActionMenu = (e, stateItem) => {
+    e.stopPropagation();
+    if (actionMenu?.stateItem?._id === stateItem._id) {
+      setActionMenu(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuEstimatedHeight = 365;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < menuEstimatedHeight && rect.top > spaceBelow;
+    setActionMenu({
+      stateItem,
+      top: openUp ? rect.top - 6 : rect.bottom + 6,
+      right: Math.max(12, window.innerWidth - rect.right),
+      openUp,
+    });
+  };
 
   const getActiveToken = useCallback(() => {
     return getAuthToken(session);
@@ -364,7 +416,7 @@ export default function StatesListPage() {
                 <th className="py-3 px-3 min-w-[120px]">Capital</th>
                 <th className="py-3 px-3 min-w-[140px]">Chief Minister</th>
                 <th className="py-3 px-3 min-w-[140px]">Governor</th>
-                <th className="py-3 px-3 w-28 text-right pr-4">Actions</th>
+                <th className="py-3 px-3 w-32 text-right pr-4">Actions</th>
               </tr>
             </thead>
 
@@ -486,37 +538,28 @@ export default function StatesListPage() {
                         {item.governor || <span className="text-slate-400">—</span>}
                       </td>
 
-                      {/* Actions */}
+                      {/* Actions Dropdown Trigger */}
                       <td className="py-3 px-3 text-right pr-4">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {/* View Live Jobs Page Button */}
-                          <a
-                            href={`/state/${item.slug}/jobs`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="p-1.5 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 rounded-md transition-colors cursor-pointer"
-                            title={`View ${item.name} Jobs Portal (/state/${item.slug}/jobs)`}
-                          >
-                            <Briefcase size={14} />
-                          </a>
-
-                          {/* Edit Button */}
-                          <Link
-                            href={`/edu-admin/states/edit/${item._id}`}
-                            className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
-                            title="Edit State"
-                          >
-                            <Edit2 size={14} />
-                          </Link>
-
-                          {/* Delete Button */}
+                        <div className="inline-flex justify-end">
                           <button
                             type="button"
-                            onClick={() => handleDeleteClick(item)}
-                            className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
-                            title="Delete State"
+                            onClick={(e) => handleToggleActionMenu(e, item)}
+                            aria-haspopup="menu"
+                            aria-expanded={actionMenu?.stateItem?._id === item._id}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
+                              actionMenu?.stateItem?._id === item._id
+                                ? 'bg-[#2271b1] border-[#2271b1] text-white shadow-xs'
+                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-2xs'
+                            }`}
                           >
-                            <Trash2 size={14} />
+                            <SlidersHorizontal size={13} />
+                            <span>Actions</span>
+                            <ChevronDown
+                              size={13}
+                              className={`transition-transform ${
+                                actionMenu?.stateItem?._id === item._id ? 'rotate-180 text-white' : 'text-slate-400'
+                              }`}
+                            />
                           </button>
                         </div>
                       </td>
@@ -581,6 +624,191 @@ export default function StatesListPage() {
           </div>
         )}
       </div>
+
+      {/* Professional Floating Actions Dropdown Menu */}
+      {actionMenu?.stateItem && (
+        <div
+          ref={actionMenuRef}
+          role="menu"
+          style={{
+            top: `${actionMenu.top}px`,
+            right: `${actionMenu.right}px`,
+            transform: actionMenu.openUp ? 'translateY(-100%)' : 'none',
+          }}
+          className="fixed z-[70] w-72 bg-white rounded-2xl border border-slate-200/95 shadow-[0_18px_45px_-12px_rgba(15,23,42,0.28)] overflow-hidden py-1.5 animate-in fade-in duration-100"
+        >
+          <div className="px-3.5 py-2 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900 truncate">
+                {actionMenu.stateItem.name}
+              </div>
+              <div className="text-[10px] text-slate-400 font-mono truncate">
+                /{actionMenu.stateItem.slug}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActionMenu(null)}
+              className="p-1 text-slate-400 hover:text-slate-600 rounded-md cursor-pointer"
+              aria-label="Close actions menu"
+            >
+              <X size={13} />
+            </button>
+          </div>
+
+          <div className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Update Content Sections
+          </div>
+
+          <div className="px-1.5 space-y-0.5 max-h-[340px] overflow-y-auto">
+            {[
+              {
+                label: 'State Overview Content',
+                subtitle: 'Profile, capital, about & overview SEO',
+                href: `/edu-admin/states/edit/${actionMenu.stateItem._id}?section=general`,
+                icon: Landmark,
+                badgeCls: 'bg-sky-50 text-sky-600 border-sky-200/80',
+              },
+              {
+                label: 'Jobs State Page Content',
+                subtitle: 'Featured image, top/bottom editors & SEO',
+                href: `/edu-admin/states/edit/${actionMenu.stateItem._id}?section=jobs`,
+                icon: Briefcase,
+                badgeCls: 'bg-blue-50 text-blue-600 border-blue-200/80',
+              },
+              {
+                label: 'Admit Cards Content & SEO',
+                subtitle: 'Featured image, top/bottom editors & SEO',
+                href: `/edu-admin/states/edit/${actionMenu.stateItem._id}?section=admit_cards`,
+                icon: Ticket,
+                badgeCls: 'bg-indigo-50 text-indigo-600 border-indigo-200/80',
+              },
+              {
+                label: 'Results Page Content & SEO',
+                subtitle: 'Featured image, top/bottom editors & SEO',
+                href: `/edu-admin/states/edit/${actionMenu.stateItem._id}?section=results`,
+                icon: BarChart3,
+                badgeCls: 'bg-emerald-50 text-emerald-600 border-emerald-200/80',
+              },
+              {
+                label: 'State MCQ Page Content',
+                subtitle: 'EN/HI top/bottom editors, image & SEO',
+                href: `/edu-admin/states/edit/${actionMenu.stateItem._id}?section=mcq`,
+                icon: BookOpen,
+                badgeCls: 'bg-orange-50 text-orange-600 border-orange-200/80',
+              },
+              {
+                label: 'Articles Page Content & SEO',
+                subtitle: 'Featured image, top/bottom editors & SEO',
+                href: `/edu-admin/states/edit/${actionMenu.stateItem._id}?section=articles`,
+                icon: FileText,
+                badgeCls: 'bg-teal-50 text-teal-600 border-teal-200/80',
+              },
+              {
+                label: 'News Page Content & SEO',
+                subtitle: 'Featured image, top/bottom editors & SEO',
+                href: `/edu-admin/states/edit/${actionMenu.stateItem._id}?section=news`,
+                icon: Newspaper,
+                badgeCls: 'bg-rose-50 text-rose-600 border-rose-200/80',
+              },
+              {
+                label: 'Syllabus Page Content & SEO',
+                subtitle: 'Featured image, top/bottom editors & SEO',
+                href: `/edu-admin/states/edit/${actionMenu.stateItem._id}?section=syllabus`,
+                icon: GraduationCap,
+                badgeCls: 'bg-cyan-50 text-cyan-600 border-cyan-200/80',
+              },
+              {
+                label: 'Exam Calendar Content & SEO',
+                subtitle: 'Schedule top/bottom editors, image & SEO',
+                href: `/edu-admin/states/edit/${actionMenu.stateItem._id}?section=exam_calendar`,
+                icon: CalendarDays,
+                badgeCls: 'bg-amber-50 text-amber-600 border-amber-200/80',
+              },
+              {
+                label: 'State Institute Content',
+                subtitle: 'Institutes directory bottom content',
+                href: `/edu-admin/states/edit/${actionMenu.stateItem._id}?section=institute`,
+                icon: Building2,
+                badgeCls: 'bg-amber-50 text-amber-700 border-amber-200/80',
+              },
+              {
+                label: 'Edit All Sections',
+                subtitle: 'Open complete state editor',
+                href: `/edu-admin/states/edit/${actionMenu.stateItem._id}`,
+                icon: Edit2,
+                badgeCls: 'bg-slate-100 text-slate-600 border-slate-200/80',
+              },
+            ].map((entry) => {
+              const Icon = entry.icon;
+              return (
+                <Link
+                  key={entry.label}
+                  href={entry.href}
+                  onClick={() => setActionMenu(null)}
+                  className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-slate-50 transition-colors group"
+                >
+                  <span
+                    className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${entry.badgeCls}`}
+                  >
+                    <Icon size={14} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold text-slate-800 group-hover:text-[#2271b1] transition-colors">
+                      {entry.label}
+                    </div>
+                    <div className="text-[10.5px] text-slate-400 truncate">{entry.subtitle}</div>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+
+          <div className="my-1.5 border-t border-slate-100" />
+
+          <div className="px-2.5 py-1 flex items-center gap-1.5">
+            <a
+              href={`/state/${actionMenu.stateItem.slug}/jobs`}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setActionMenu(null)}
+              className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-emerald-50/80 hover:bg-emerald-100 text-emerald-700 text-[11px] font-semibold transition-colors"
+            >
+              <ExternalLink size={11} />
+              <span>View Jobs</span>
+            </a>
+            <a
+              href={`/institutes/${actionMenu.stateItem.slug}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setActionMenu(null)}
+              className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-orange-50/80 hover:bg-orange-100 text-orange-700 text-[11px] font-semibold transition-colors"
+            >
+              <ExternalLink size={11} />
+              <span>View Institutes</span>
+            </a>
+          </div>
+
+          <div className="my-1.5 border-t border-slate-100" />
+
+          <div className="px-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const target = actionMenu.stateItem;
+                setActionMenu(null);
+                handleDeleteClick(target);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer text-left"
+            >
+              <span className="w-7 h-7 rounded-lg bg-rose-50 border border-rose-200/80 text-rose-600 flex items-center justify-center shrink-0">
+                <Trash2 size={14} />
+              </span>
+              <span className="text-xs font-semibold">Delete State</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Delete Confirmation Modal */}
       {deleteModalOpen && (

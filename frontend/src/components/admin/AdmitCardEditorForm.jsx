@@ -18,6 +18,7 @@ import JoditEditorWrapper from '@/components/admin/JoditEditorWrapper';
 import MediaLibraryModal from '@/components/admin/MediaLibraryModal';
 import AdminLoader from '@/components/admin/AdminLoader';
 import SearchableSelectPanel from '@/components/admin/SearchableSelectPanel';
+import FaqBuilder from '@/components/admin/FaqBuilder';
 import { getAuthToken } from '@/utils/auth';
 import { toast } from '@/context/ToastContext';
 import { BACKEND_URL } from '@/utils/api';
@@ -36,7 +37,7 @@ const EXAM_MODES = [
 
 export default function AdmitCardEditorForm({ slugOrId = null, isEdit = false }) {
   const router = useRouter();
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
 
   // Input References for Smooth Scrolling on Validation Errors
   const titleRef = useRef(null);
@@ -152,14 +153,7 @@ export default function AdmitCardEditorForm({ slugOrId = null, isEdit = false })
   const [title, setTitle] = useState('');
   const [slug, setSlug] = useState('');
   const [isCustomSlug, setIsCustomSlug] = useState(Boolean(slugOrId));
-  const [status, setStatus] = useState('publish');
-
-  // Sync default status for author
-  useEffect(() => {
-    if (isAuthor && status === 'publish') {
-      setStatus('pending');
-    }
-  }, [isAuthor, status]);
+  const [status, setStatus] = useState(isAuthor ? 'pending' : 'publish');
 
   // Form Fields (Matching Admit Card Reference Screenshot)
   const [postName, setPostName] = useState(''); // Job Post Name (Name of Exam)
@@ -175,10 +169,11 @@ export default function AdmitCardEditorForm({ slugOrId = null, isEdit = false })
   const [prevqpUrl, setPrevqpUrl] = useState(''); // Previous Year Question Paper URL
   const [jobUrl, setJobUrl] = useState(''); // Job Post URL to which this Admit Card is linked
 
-  // Rich Text Editors (3 Dedicated Editors)
+  // Rich Text Editors & FAQs
   const [jobDescription, setJobDescription] = useState(''); // Full Width Job Description
   const [downloadInstructions, setDownloadInstructions] = useState(''); // Download Instructions (Left)
   const [importantInstructions, setImportantInstructions] = useState(''); // Important Instructions (Right)
+  const [faqs, setFaqs] = useState([]); // Structured FAQs
 
   // Right Sidebar State
   const [featuredMedia, setFeaturedMedia] = useState(null);
@@ -253,7 +248,7 @@ export default function AdmitCardEditorForm({ slugOrId = null, isEdit = false })
       })
       .catch((err) => console.error('Failed to load countries:', err));
 
-    fetch(`${BACKEND_URL}/apis/v1/states`)
+    fetch(`${BACKEND_URL}/apis/v1/states?all=true`)
       .then((res) => res.json())
       .then((data) => {
         if (data.success && Array.isArray(data.data)) {
@@ -266,11 +261,17 @@ export default function AdmitCardEditorForm({ slugOrId = null, isEdit = false })
   // 2. Fetch Admit Card Data if Editing
   useEffect(() => {
     if (slugOrId) {
+      if (sessionStatus === 'loading') return;
       const fetchAdmitCardData = async () => {
         try {
           setFetchingAdmitCard(true);
+          const token = getAuthToken(session);
+          const headers = {
+            'x-bypass-cache': '1',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          };
           const endpoint = `${BACKEND_URL}/apis/v1/admit-cards/${slugOrId}`;
-          const res = await fetch(endpoint);
+          const res = await fetch(endpoint, { headers, cache: 'no-store' });
           const data = await res.json();
           if (data.success && data.data) {
             const a = data.data;
@@ -282,7 +283,7 @@ export default function AdmitCardEditorForm({ slugOrId = null, isEdit = false })
               a.status === 'publish' || a.status === 'published' || a.status === 'active'
                 ? 'publish'
                 : a.status || 'draft';
-            setStatus(isAuthor && loadedStatus === 'publish' ? 'pending' : loadedStatus);
+            setStatus(loadedStatus);
 
             // Form Fields
             setPostName(a.post || a.title || '');
@@ -308,10 +309,15 @@ export default function AdmitCardEditorForm({ slugOrId = null, isEdit = false })
             setPrevqpUrl(a.prevqp_url || '');
             setJobUrl(a.job_url || '');
 
-            // Rich Text Editors
+            // Rich Text Editors & FAQs
             setJobDescription(a.description || '');
             setDownloadInstructions(a.inst_down || '');
             setImportantInstructions(a.inst_impl || '');
+            if (a.faqs && Array.isArray(a.faqs)) {
+              setFaqs(a.faqs);
+            } else {
+              setFaqs([]);
+            }
 
             // SEO Metadata
             setMetaTitle(a.metadata?.m_title || a.title || '');
@@ -351,7 +357,7 @@ export default function AdmitCardEditorForm({ slugOrId = null, isEdit = false })
     } else {
       setFetchingAdmitCard(false);
     }
-  }, [slugOrId]);
+  }, [slugOrId, session, sessionStatus]);
 
   // Handle Media Selection
   const handleMediaSelected = (mediaItem) => {
@@ -365,10 +371,14 @@ export default function AdmitCardEditorForm({ slugOrId = null, isEdit = false })
       return;
     }
 
-    // Coerce status for authors
+    // For authors: if editing an existing published post, preserve 'publish'; otherwise new/draft posts submit as 'pending'
     let finalStatus = submitStatus;
     if (isAuthor && (finalStatus === 'publish' || finalStatus === 'published' || finalStatus === 'active')) {
-      finalStatus = 'pending';
+      if (status === 'publish' && (actualId || slugOrId || isEdit)) {
+        finalStatus = 'publish';
+      } else {
+        finalStatus = 'pending';
+      }
     }
 
     setIsSubmitting(true);
@@ -398,6 +408,7 @@ export default function AdmitCardEditorForm({ slugOrId = null, isEdit = false })
         description: jobDescription,
         inst_down: downloadInstructions,
         inst_impl: importantInstructions,
+        faqs: faqs.filter((f) => f.question?.trim() || f.answer?.trim()),
         featured_media: featuredMedia?._id || undefined,
         department: cleanDept || null,
         country: (!selectedCountry || selectedCountry === '— Please Choose —' || selectedCountry === '-- Please Choose --') ? 'India' : selectedCountry,
@@ -878,6 +889,9 @@ export default function AdmitCardEditorForm({ slugOrId = null, isEdit = false })
               </div>
             </div>
 
+            {/* Structured FAQ Builder */}
+            <FaqBuilder faqs={faqs} onChange={setFaqs} />
+
             {/* SEO Tags Section Accordion */}
             <div
               className={`bg-white border rounded shadow-2xs transition-all duration-200 ${
@@ -1038,9 +1052,14 @@ export default function AdmitCardEditorForm({ slugOrId = null, isEdit = false })
                     <select
                       value={status}
                       onChange={(e) => setStatus(e.target.value)}
-                      className="px-2 py-0.5 bg-white border border-slate-300 rounded text-xs text-slate-700 focus:outline-none focus:border-[#2271b1]"
+                      disabled={isAuthor && status === 'publish'}
+                      className={`px-2 py-0.5 bg-white border border-slate-300 rounded text-xs text-slate-700 focus:outline-none focus:border-[#2271b1] ${
+                        isAuthor && status === 'publish' ? 'bg-slate-50 cursor-not-allowed' : ''
+                      }`}
                     >
-                      {!isAuthor && <option value="publish">Published</option>}
+                      <option value="publish" disabled={isAuthor && status !== 'publish'}>
+                        {status === 'publish' ? 'Published (Approved)' : 'Published'}
+                      </option>
                       <option value="pending">Pending Review</option>
                       <option value="draft">Draft</option>
                     </select>
@@ -1057,7 +1076,9 @@ export default function AdmitCardEditorForm({ slugOrId = null, isEdit = false })
                       {isSubmitting
                         ? 'Submitting...'
                         : isAuthor
-                        ? status === 'draft'
+                        ? status === 'publish'
+                          ? 'Update Published Post'
+                          : status === 'draft'
                           ? 'Save Draft'
                           : 'Submit for Review'
                         : isEdit || slugOrId

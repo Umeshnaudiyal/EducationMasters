@@ -6,6 +6,7 @@ import Header from '@/components/Header';
 import LiveTicker from '@/components/LiveTicker';
 import Footer from '@/components/Footer';
 import { getImageUrl } from '@/utils/image';
+import SidebarTopSquareAd from '@/components/SidebarTopSquareAd';
 import {
   Search,
   Building2,
@@ -227,7 +228,7 @@ export default function DepartmentsPage() {
             {/* Page Header */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
               <div>
-                <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
                   Departments
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
@@ -402,7 +403,10 @@ export default function DepartmentsPage() {
           </section>
 
           {/* ================= RIGHT SIDEBAR WIDGET ================= */}
-          <aside className="col-span-1 lg:col-span-4 xl:col-span-3 lg:sticky lg:top-20 self-start z-10 space-y-4 max-h-none lg:max-h-[calc(100vh-5.5rem)] overflow-visible lg:overflow-y-auto mt-6 lg:mt-0">
+          <aside className="col-span-1 lg:col-span-4 xl:col-span-3 lg:sticky lg:top-20 self-start z-10 space-y-4 mt-6 lg:mt-0">
+            {/* Top Right Square Ad Space */}
+            <SidebarTopSquareAd />
+
             <div className="bg-[#f8f9fa] border border-slate-200 rounded-lg p-3.5 shadow-2xs">
               
               {/* Tab Header - 2 Equal 50% Tabs */}

@@ -1,10 +1,111 @@
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiResponse from '../utils/apiResponse.js';
 import ApiError from '../utils/apiError.js';
-import { State, District, Country } from '../models/index.js';
+import { State, District, Country, Question, Topic } from '../models/index.js';
 import { validateUniqueSlug, slugify } from '../utils/slug.js';
 import { cleanHtmlContent, stripHtmlToPlainText } from '../utils/cleanHtml.js';
 import mongoose from 'mongoose';
+import { resolveStateDocument, buildStateEntityFilter } from '../utils/stateFilter.js';
+
+const STATE_TAB_KEYS = [
+  'overview',
+  'jobs',
+  'admit_cards',
+  'results',
+  'mcq',
+  'articles',
+  'news',
+  'syllabus',
+  'exam_calendar',
+  'institute',
+];
+
+const sanitizeSeoBlock = (raw = {}, existing = {}) => ({
+  allow_indexing: raw?.allow_indexing ?? existing?.allow_indexing ?? true,
+  custom_h1:
+    raw?.custom_h1 !== undefined
+      ? stripHtmlToPlainText(raw.custom_h1)
+      : existing?.custom_h1 || '',
+  meta_title:
+    raw?.meta_title !== undefined
+      ? stripHtmlToPlainText(raw.meta_title)
+      : existing?.meta_title || '',
+  meta_keywords:
+    raw?.meta_keywords !== undefined
+      ? stripHtmlToPlainText(raw.meta_keywords)
+      : existing?.meta_keywords || '',
+  meta_description:
+    raw?.meta_description !== undefined
+      ? stripHtmlToPlainText(raw.meta_description)
+      : existing?.meta_description || '',
+});
+
+const sanitizeTabContent = (raw = {}, existing = {}) => ({
+  title: raw?.title !== undefined ? stripHtmlToPlainText(raw.title) : existing?.title || '',
+  subtitle:
+    raw?.subtitle !== undefined ? stripHtmlToPlainText(raw.subtitle) : existing?.subtitle || '',
+  featured_image:
+    raw?.featured_image !== undefined
+      ? String(raw.featured_image || '').trim()
+      : existing?.featured_image || '',
+  top_description:
+    raw?.top_description !== undefined
+      ? cleanHtmlContent(raw.top_description)
+      : existing?.top_description || '',
+  bottom_description:
+    raw?.bottom_description !== undefined
+      ? cleanHtmlContent(raw.bottom_description)
+      : existing?.bottom_description || '',
+  title_hi:
+    raw?.title_hi !== undefined ? stripHtmlToPlainText(raw.title_hi) : existing?.title_hi || '',
+  top_description_hi:
+    raw?.top_description_hi !== undefined
+      ? cleanHtmlContent(raw.top_description_hi)
+      : existing?.top_description_hi || '',
+  bottom_description_hi:
+    raw?.bottom_description_hi !== undefined
+      ? cleanHtmlContent(raw.bottom_description_hi)
+      : existing?.bottom_description_hi || '',
+  seo: sanitizeSeoBlock(raw?.seo, existing?.seo),
+  seo_hi: sanitizeSeoBlock(raw?.seo_hi, existing?.seo_hi),
+});
+
+const buildMergedTabContents = (incomingTabs = {}, existingTabs = {}, legacySync = {}) => {
+  const result = {};
+  for (const key of STATE_TAB_KEYS) {
+    const prevTab = existingTabs?.[key]?.toObject?.() || existingTabs?.[key] || {};
+    const nextRaw = { ...(incomingTabs?.[key] || {}) };
+    if (key === 'jobs') {
+      if (nextRaw.title === undefined && legacySync.jobs_title !== undefined) nextRaw.title = legacySync.jobs_title;
+      if (nextRaw.subtitle === undefined && legacySync.jobs_subtitle !== undefined) nextRaw.subtitle = legacySync.jobs_subtitle;
+      if (nextRaw.bottom_description === undefined && legacySync.job_description !== undefined) {
+        nextRaw.bottom_description = legacySync.job_description;
+      }
+      if (nextRaw.seo === undefined && legacySync.jobs_seo !== undefined) nextRaw.seo = legacySync.jobs_seo;
+    } else if (key === 'mcq') {
+      if (nextRaw.title === undefined && (legacySync.mcq_title !== undefined || legacySync.seo?.custom_h1 !== undefined)) {
+        nextRaw.title = legacySync.mcq_title ?? legacySync.seo?.custom_h1;
+      }
+      if (nextRaw.title_hi === undefined && (legacySync.mcq_title_hi !== undefined || legacySync.seo_hi?.custom_h1 !== undefined)) {
+        nextRaw.title_hi = legacySync.mcq_title_hi ?? legacySync.seo_hi?.custom_h1;
+      }
+      if (nextRaw.top_description === undefined && legacySync.description !== undefined) {
+        nextRaw.top_description = legacySync.description;
+      }
+      if (nextRaw.top_description_hi === undefined && legacySync.description_hi !== undefined) {
+        nextRaw.top_description_hi = legacySync.description_hi;
+      }
+      if (nextRaw.seo === undefined && legacySync.seo !== undefined) nextRaw.seo = legacySync.seo;
+      if (nextRaw.seo_hi === undefined && legacySync.seo_hi !== undefined) nextRaw.seo_hi = legacySync.seo_hi;
+    } else if (key === 'institute') {
+      if (nextRaw.bottom_description === undefined && legacySync.institute_description !== undefined) {
+        nextRaw.bottom_description = legacySync.institute_description;
+      }
+    }
+    result[key] = sanitizeTabContent(nextRaw, prevTab);
+  }
+  return result;
+};
 
 const validateStateData = async (data, { isNew = false, currentId = null } = {}) => {
   const errors = {};
@@ -41,7 +142,8 @@ const validateStateData = async (data, { isNew = false, currentId = null } = {})
 };
 
 export const getStates = asyncHandler(async (req, res) => {
-  const isAll = req.query.all === 'true' || req.query.all === true;
+  const hasPaginationParams = req.query.page !== undefined || req.query.limit !== undefined;
+  const isAll = req.query.all === 'true' || req.query.all === true || !hasPaginationParams;
   const search = (req.query.search || req.query.q || '').trim();
   const countryParam = (req.query.country || req.query.countryId || '').trim();
 
@@ -170,14 +272,17 @@ export const createState = asyncHandler(async (req, res) => {
     land_area,
     population,
     about_state,
+    overview_content,
     description,
     description_hi,
     job_description,
+    institute_description,
     jobs_title,
     jobs_subtitle,
     jobs_seo,
     seo,
     seo_hi,
+    tab_contents,
   } = req.body;
 
   const validation = await validateStateData(req.body, { isNew: true });
@@ -193,6 +298,24 @@ export const createState = asyncHandler(async (req, res) => {
   const highest = await State.findOne({ sql_id: { $ne: null } }).sort({ sql_id: -1 }).select('sql_id').lean();
   const nextSqlId = (highest?.sql_id || 0) + 1;
 
+  const mergedTabContents = buildMergedTabContents(tab_contents || {}, {}, {
+    jobs_title,
+    jobs_subtitle,
+    jobs_seo,
+    job_description,
+    mcq_title: req.body.mcq_title,
+    mcq_title_hi: req.body.mcq_title_hi,
+    description,
+    description_hi,
+    seo,
+    seo_hi,
+    institute_description,
+  });
+
+  const jobsTab = mergedTabContents.jobs;
+  const mcqTab = mergedTabContents.mcq;
+  const instituteTab = mergedTabContents.institute;
+
   const state = await State.create({
     sql_id: nextSqlId,
     name: name.trim(),
@@ -205,28 +328,35 @@ export const createState = asyncHandler(async (req, res) => {
     land_area: land_area ? land_area.trim() : '',
     population: population ? population.trim() : '',
     about_state: about_state ? cleanHtmlContent(about_state) : '',
-    description: description ? cleanHtmlContent(description) : '',
-    description_hi: description_hi ? cleanHtmlContent(description_hi) : '',
-    job_description: job_description ? cleanHtmlContent(job_description) : '',
-    jobs_title: jobs_title ? stripHtmlToPlainText(jobs_title) : '',
-    jobs_subtitle: jobs_subtitle ? stripHtmlToPlainText(jobs_subtitle) : '',
+    overview_content: overview_content ? cleanHtmlContent(overview_content) : '',
+    description: mcqTab.top_description || '',
+    description_hi: mcqTab.top_description_hi || '',
+    job_description: jobsTab.bottom_description || '',
+    institute_description: instituteTab.bottom_description || '',
+    jobs_title: jobsTab.title || '',
+    jobs_subtitle: jobsTab.subtitle || '',
     jobs_seo: {
-      allow_indexing: jobs_seo?.allow_indexing ?? true,
-      meta_title: jobs_seo?.meta_title ? stripHtmlToPlainText(jobs_seo.meta_title) : '',
-      meta_keywords: jobs_seo?.meta_keywords ? stripHtmlToPlainText(jobs_seo.meta_keywords) : '',
-      meta_description: jobs_seo?.meta_description ? stripHtmlToPlainText(jobs_seo.meta_description) : '',
+      allow_indexing: jobsTab.seo?.allow_indexing ?? true,
+      meta_title: jobsTab.seo?.meta_title || '',
+      meta_keywords: jobsTab.seo?.meta_keywords || '',
+      meta_description: jobsTab.seo?.meta_description || '',
     },
+    mcq_title: mcqTab.title || mcqTab.seo?.custom_h1 || '',
+    mcq_title_hi: mcqTab.title_hi || mcqTab.seo_hi?.custom_h1 || '',
     seo: {
-      allow_indexing: seo?.allow_indexing ?? true,
-      meta_title: seo?.meta_title ? stripHtmlToPlainText(seo.meta_title) : '',
-      meta_keywords: seo?.meta_keywords ? stripHtmlToPlainText(seo.meta_keywords) : '',
-      meta_description: seo?.meta_description ? stripHtmlToPlainText(seo.meta_description) : '',
+      allow_indexing: mcqTab.seo?.allow_indexing ?? true,
+      custom_h1: mcqTab.seo?.custom_h1 || mcqTab.title || '',
+      meta_title: mcqTab.seo?.meta_title || '',
+      meta_keywords: mcqTab.seo?.meta_keywords || '',
+      meta_description: mcqTab.seo?.meta_description || '',
     },
     seo_hi: {
-      meta_title: seo_hi?.meta_title ? stripHtmlToPlainText(seo_hi.meta_title) : '',
-      meta_keywords: seo_hi?.meta_keywords ? stripHtmlToPlainText(seo_hi.meta_keywords) : '',
-      meta_description: seo_hi?.meta_description ? stripHtmlToPlainText(seo_hi.meta_description) : '',
+      custom_h1: mcqTab.seo_hi?.custom_h1 || mcqTab.title_hi || '',
+      meta_title: mcqTab.seo_hi?.meta_title || '',
+      meta_keywords: mcqTab.seo_hi?.meta_keywords || '',
+      meta_description: mcqTab.seo_hi?.meta_description || '',
     },
+    tab_contents: mergedTabContents,
   });
 
   res.status(201).json(new ApiResponse(201, state, 'State created successfully'));
@@ -259,14 +389,17 @@ export const updateState = asyncHandler(async (req, res) => {
     land_area,
     population,
     about_state,
+    overview_content,
     description,
     description_hi,
     job_description,
+    institute_description,
     jobs_title,
     jobs_subtitle,
     jobs_seo,
     seo,
     seo_hi,
+    tab_contents,
   } = req.body;
 
   if (name !== undefined) state.name = name.trim();
@@ -279,32 +412,76 @@ export const updateState = asyncHandler(async (req, res) => {
   if (land_area !== undefined) state.land_area = land_area ? land_area.trim() : '';
   if (population !== undefined) state.population = population ? population.trim() : '';
   if (about_state !== undefined) state.about_state = cleanHtmlContent(about_state);
-  if (description !== undefined) state.description = cleanHtmlContent(description);
-  if (description_hi !== undefined) state.description_hi = cleanHtmlContent(description_hi);
-  if (job_description !== undefined) state.job_description = cleanHtmlContent(job_description);
-  if (jobs_title !== undefined) state.jobs_title = stripHtmlToPlainText(jobs_title);
-  if (jobs_subtitle !== undefined) state.jobs_subtitle = stripHtmlToPlainText(jobs_subtitle);
-  if (jobs_seo !== undefined) {
+  if (overview_content !== undefined) state.overview_content = cleanHtmlContent(overview_content);
+
+  const mergedTabContents = buildMergedTabContents(tab_contents || {}, state.tab_contents || {}, {
+    jobs_title,
+    jobs_subtitle,
+    jobs_seo,
+    job_description,
+    mcq_title: req.body.mcq_title,
+    mcq_title_hi: req.body.mcq_title_hi,
+    description,
+    description_hi,
+    seo,
+    seo_hi,
+    institute_description,
+  });
+
+  state.tab_contents = mergedTabContents;
+  state.markModified('tab_contents');
+
+  const jobsTab = mergedTabContents.jobs;
+  const mcqTab = mergedTabContents.mcq;
+  const instituteTab = mergedTabContents.institute;
+
+  if (description !== undefined || tab_contents?.mcq?.top_description !== undefined) {
+    state.description = mcqTab.top_description || '';
+  }
+  if (description_hi !== undefined || tab_contents?.mcq?.top_description_hi !== undefined) {
+    state.description_hi = mcqTab.top_description_hi || '';
+  }
+  if (job_description !== undefined || tab_contents?.jobs?.bottom_description !== undefined) {
+    state.job_description = jobsTab.bottom_description || '';
+  }
+  if (institute_description !== undefined || tab_contents?.institute?.bottom_description !== undefined) {
+    state.institute_description = instituteTab.bottom_description || '';
+  }
+  if (jobs_title !== undefined || tab_contents?.jobs?.title !== undefined) {
+    state.jobs_title = jobsTab.title || '';
+  }
+  if (jobs_subtitle !== undefined || tab_contents?.jobs?.subtitle !== undefined) {
+    state.jobs_subtitle = jobsTab.subtitle || '';
+  }
+  if (jobs_seo !== undefined || tab_contents?.jobs?.seo !== undefined) {
     state.jobs_seo = {
-      allow_indexing: jobs_seo.allow_indexing ?? true,
-      meta_title: stripHtmlToPlainText(jobs_seo.meta_title || ''),
-      meta_keywords: stripHtmlToPlainText(jobs_seo.meta_keywords || ''),
-      meta_description: stripHtmlToPlainText(jobs_seo.meta_description || ''),
+      allow_indexing: jobsTab.seo?.allow_indexing ?? true,
+      meta_title: jobsTab.seo?.meta_title || '',
+      meta_keywords: jobsTab.seo?.meta_keywords || '',
+      meta_description: jobsTab.seo?.meta_description || '',
     };
   }
-  if (seo !== undefined) {
+  if (req.body.mcq_title !== undefined || tab_contents?.mcq?.title !== undefined) {
+    state.mcq_title = mcqTab.title || mcqTab.seo?.custom_h1 || '';
+  }
+  if (req.body.mcq_title_hi !== undefined || tab_contents?.mcq?.title_hi !== undefined) {
+    state.mcq_title_hi = mcqTab.title_hi || mcqTab.seo_hi?.custom_h1 || '';
+  }
+  if (seo !== undefined || tab_contents?.mcq?.seo !== undefined) {
     state.seo = {
-      allow_indexing: seo.allow_indexing ?? true,
-      meta_title: stripHtmlToPlainText(seo.meta_title || ''),
-      meta_keywords: stripHtmlToPlainText(seo.meta_keywords || ''),
-      meta_description: stripHtmlToPlainText(seo.meta_description || ''),
+      allow_indexing: mcqTab.seo?.allow_indexing ?? true,
+      custom_h1: mcqTab.seo?.custom_h1 || state.mcq_title || state.seo?.custom_h1 || '',
+      meta_title: mcqTab.seo?.meta_title || '',
+      meta_keywords: mcqTab.seo?.meta_keywords || '',
+      meta_description: mcqTab.seo?.meta_description || '',
     };
   }
-  if (seo_hi !== undefined) {
+  if (seo_hi !== undefined || tab_contents?.mcq?.seo_hi !== undefined) {
     state.seo_hi = {
-      meta_title: stripHtmlToPlainText(seo_hi.meta_title || ''),
-      meta_keywords: stripHtmlToPlainText(seo_hi.meta_keywords || ''),
-      meta_description: stripHtmlToPlainText(seo_hi.meta_description || ''),
+      custom_h1: mcqTab.seo_hi?.custom_h1 || state.mcq_title_hi || state.seo_hi?.custom_h1 || '',
+      meta_title: mcqTab.seo_hi?.meta_title || '',
+      meta_keywords: mcqTab.seo_hi?.meta_keywords || '',
+      meta_description: mcqTab.seo_hi?.meta_description || '',
     };
   }
 
@@ -447,52 +624,44 @@ export const getPublicStateProfile = asyncHandler(async (req, res) => {
   }
 
   const rawSlug = decodeURIComponent(slug).trim();
-  const isObjectId = /^[0-9a-fA-F]{24}$/.test(rawSlug);
-  const numId = Number(rawSlug);
-
-  const queryConditions = [
-    { slug: rawSlug.toLowerCase() },
-    { slug: slugify(rawSlug) },
-    { name: new RegExp(`^${rawSlug.replace(/[-_]/g, ' ')}$`, 'i') },
-    { name: rawSlug },
-  ];
-
-  if (isObjectId) {
-    queryConditions.push({ _id: rawSlug });
-  }
-  if (!isNaN(numId) && numId > 0) {
-    queryConditions.push({ sql_id: numId });
-  }
-
-  let state = await State.findOne({ $or: queryConditions }).populate('country', 'name slug code').lean();
-
-  if (!state) {
-    state = await State.findOne({
-      $or: [
-        { slug: new RegExp(rawSlug, 'i') },
-        { name: new RegExp(rawSlug.replace(/[-_]/g, '.*'), 'i') },
-      ],
-    }).populate('country', 'name slug code').lean();
-  }
+  const state = await resolveStateDocument(rawSlug);
 
   if (!state) {
     throw new ApiError(404, `State "${rawSlug}" not found`);
   }
 
   // Import related models dynamically
-  const Job = (await import('../models/job.model.js')).default;
-  const AdmitCard = (await import('../models/admitCard.model.js')).default;
-  const Result = (await import('../models/result.model.js')).default;
-  const Question = (await import('../models/question.model.js')).default;
+  const [Job, AdmitCard, Result, Question, Blog, Syllabus, Category, { getPublishedStatusFilter }] = await Promise.all([
+    import('../models/job.model.js').then((m) => m.default),
+    import('../models/admitCard.model.js').then((m) => m.default),
+    import('../models/result.model.js').then((m) => m.default),
+    import('../models/question.model.js').then((m) => m.default),
+    import('../models/blog.model.js').then((m) => m.default),
+    import('../models/syllabus.model.js').then((m) => m.default),
+    import('../models/category.model.js').then((m) => m.default),
+    import('../utils/publishFilter.js'),
+  ]);
 
-  const stateFilter = {
-    $or: [
-      { state: state._id },
-      ...(state.sql_id ? [{ state_id: state.sql_id }] : []),
-      { dept: { $regex: state.name, $options: 'i' } },
-      { title: { $regex: state.name, $options: 'i' } },
-    ],
-  };
+  const [stateFilter, admitCardFilter, resultFilter, articleFilter, syllabusFilter, newsCategories] = await Promise.all([
+    buildStateEntityFilter(state, { deptFields: ['dept'], extraTextFields: ['title'] }),
+    buildStateEntityFilter(state, { deptFields: ['dept'], extraTextFields: ['title', 'desig', 'post'] }),
+    buildStateEntityFilter(state, { deptFields: ['dept'], extraTextFields: ['title', 'desig', 'post'] }),
+    buildStateEntityFilter(state, { deptFields: [], extraTextFields: ['title'] }),
+    buildStateEntityFilter(state, { deptFields: ['dept', 'conducting_authority'], extraTextFields: ['title', 'exam_name'] }),
+    Category.find({ $or: [{ slug: 'news' }, { name: /^news$/i }] }).select('_id sql_id').lean(),
+  ]);
+
+  const newsCatIds = (newsCategories || []).map((c) => c._id);
+  const newsCatSqlIds = (newsCategories || []).map((c) => c.sql_id).filter(Boolean);
+  const newsCategoryFilter =
+    newsCatIds.length > 0 || newsCatSqlIds.length > 0
+      ? {
+          $or: [
+            ...(newsCatIds.length > 0 ? [{ categories: { $in: newsCatIds } }] : []),
+            ...(newsCatSqlIds.length > 0 ? [{ category_ids: { $in: newsCatSqlIds } }] : []),
+          ],
+        }
+      : null;
 
   const questionFilter = {
     $or: [
@@ -502,45 +671,94 @@ export const getPublicStateProfile = asyncHandler(async (req, res) => {
     ],
   };
 
+  const publishedFilter = { status: getPublishedStatusFilter() };
+  const newsBlogQuery = newsCategoryFilter
+    ? { ...publishedFilter, $and: [articleFilter, newsCategoryFilter] }
+    : null;
+
   const [
     jobsCount,
     admitCardsCount,
     resultsCount,
     mcqCount,
+    mcqSubjectStats,
+    articlesCount,
+    newsCount,
+    syllabusesCount,
     districts,
     recentJobs,
     recentAdmitCards,
     recentResults,
+    recentArticles,
+    recentNews,
+    recentSyllabuses,
   ] = await Promise.all([
-    Job.countDocuments({ ...stateFilter, status: { $ne: 'trash' } }),
-    AdmitCard.countDocuments({ ...stateFilter, status: { $ne: 'trash' } }),
-    Result.countDocuments({ ...stateFilter, status: { $ne: 'trash' } }),
-    Question.countDocuments(questionFilter),
+    Job.countDocuments({ ...stateFilter, ...publishedFilter }),
+    AdmitCard.countDocuments({ ...admitCardFilter, ...publishedFilter }),
+    Result.countDocuments({ ...resultFilter, ...publishedFilter }),
+    Question.countDocuments({ ...questionFilter, ...publishedFilter }),
+    Question.aggregate([
+      { $match: { ...questionFilter, ...publishedFilter } },
+      { $group: { _id: '$subject_name', count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+    ]),
+    Blog.countDocuments({ ...articleFilter, ...publishedFilter }),
+    newsBlogQuery ? Blog.countDocuments(newsBlogQuery) : Promise.resolve(0),
+    Syllabus.countDocuments({ ...syllabusFilter, ...publishedFilter }),
     District.find({
       $or: [
         { state: state._id },
         ...(state.sql_id ? [{ state_id: state.sql_id }] : []),
       ],
     }).sort({ name: 1 }).lean(),
-    Job.find({ ...stateFilter, status: { $ne: 'trash' } })
+    Job.find({ ...stateFilter, ...publishedFilter })
       .sort({ createdAt: -1, created_at: -1 })
       .limit(24)
       .populate('featured_media', 'path file alt name')
       .select('title slug image featured_media description app_ends createdAt created_at dept')
       .lean(),
-    AdmitCard.find({ ...stateFilter, status: { $ne: 'trash' } })
+    AdmitCard.find({ ...admitCardFilter, ...publishedFilter })
       .sort({ createdAt: -1, created_at: -1 })
-      .limit(10)
+      .limit(16)
       .populate('featured_media', 'path file alt name')
-      .select('title slug image featured_media description createdAt created_at department')
+      .select('title slug image featured_media description exam_date admit_date createdAt created_at dept post')
       .lean(),
-    Result.find({ ...stateFilter, status: { $ne: 'trash' } })
+    Result.find({ ...resultFilter, ...publishedFilter })
       .sort({ createdAt: -1, created_at: -1 })
-      .limit(10)
+      .limit(16)
       .populate('featured_media', 'path file alt name')
-      .select('title slug image featured_media description createdAt created_at department')
+      .select('title slug image featured_media description result_date createdAt created_at dept post')
+      .lean(),
+    Blog.find({ ...articleFilter, ...publishedFilter })
+      .sort({ createdAt: -1, created_at: -1 })
+      .limit(16)
+      .populate('featured_media', 'path file alt name')
+      .populate('author', 'name nicename')
+      .select('title slug featured_media image content createdAt created_at author')
+      .lean(),
+    newsBlogQuery
+      ? Blog.find(newsBlogQuery)
+          .sort({ createdAt: -1, created_at: -1 })
+          .limit(16)
+          .populate('featured_media', 'path file alt name')
+          .populate('author', 'name nicename')
+          .select('title slug featured_media image content createdAt created_at author')
+          .lean()
+      : Promise.resolve([]),
+    Syllabus.find({ ...syllabusFilter, ...publishedFilter })
+      .sort({ createdAt: -1, created_at: -1 })
+      .limit(16)
+      .populate('featured_media', 'path file alt name')
+      .select('title slug image featured_media exam_name conducting_authority dept post total_tiers description createdAt created_at')
       .lean(),
   ]);
+
+  const mcqSubjects = (mcqSubjectStats || [])
+    .filter((entry) => entry && entry._id && String(entry._id).trim().length > 0)
+    .map((entry) => ({
+      name: String(entry._id).trim(),
+      count: entry.count || 0,
+    }));
 
   return res.status(200).json(
     new ApiResponse(
@@ -551,16 +769,109 @@ export const getPublicStateProfile = asyncHandler(async (req, res) => {
           jobs: jobsCount,
           admitCards: admitCardsCount,
           results: resultsCount,
-          mcqs: mcqCount || 500,
+          mcqs: mcqCount || 0,
+          articles: articlesCount,
+          news: newsCount,
+          syllabuses: syllabusesCount,
           districts: districts.length,
         },
+        mcqSubjects,
         districts,
         jobs: recentJobs,
         admitCards: recentAdmitCards,
         results: recentResults,
+        articles: recentArticles,
+        news: recentNews,
+        syllabuses: recentSyllabuses,
       },
       'State profile fetched successfully'
     )
+  );
+});
+
+/**
+ * Public: Get all available topics for questions of a given state
+ */
+export const getStateTopics = asyncHandler(async (req, res) => {
+  const { slug } = req.params;
+  const cleanState = String(slug || '').replace(/-/g, ' ').trim();
+
+  const stateDoc = await State.findOne({
+    $or: [
+      { slug: String(slug).toLowerCase().trim() },
+      { name: new RegExp(`^${cleanState.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+    ],
+  }).select('_id name slug');
+
+  const matchQuery = { status: 'Published', deleted_at: null };
+  if (stateDoc) {
+    matchQuery.$or = [
+      { state: stateDoc._id },
+      { state_name: { $regex: stateDoc.name, $options: 'i' } },
+      { state_name: { $regex: cleanState, $options: 'i' } },
+    ];
+  } else {
+    matchQuery.state_name = { $regex: cleanState, $options: 'i' };
+  }
+
+  // Find distinct non-empty topic_names from questions of this state
+  const rawTopics = await Question.distinct('topic_name', matchQuery);
+  const validTopicNames = rawTopics
+    .filter(Boolean)
+    .map((t) => String(t).trim())
+    .filter((t) => t.length > 0);
+
+  // Look up topic slugs from Topic collection if they exist
+  let topicDocs = [];
+  if (validTopicNames.length > 0) {
+    topicDocs = await Topic.find({
+      $or: [
+        { name: { $in: validTopicNames.map((n) => new RegExp(`^${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')) } },
+        { slug: { $in: validTopicNames.map((n) => slugify(n)) } },
+      ],
+    }).select('name slug').lean();
+  }
+
+  const slugMap = new Map();
+  topicDocs.forEach((t) => {
+    slugMap.set(t.name.toLowerCase().trim(), t.slug);
+  });
+
+  const topicMap = new Map();
+  validTopicNames.forEach((name) => {
+    const key = name.toLowerCase().trim();
+    const s = slugMap.get(key) || slugify(name);
+    if (!topicMap.has(s)) {
+      topicMap.set(s, { name, slug: s });
+    }
+  });
+
+  // Common core state GK topics: always ensure key categories like 'River', 'Mountains', etc. are present
+  const standardStateTopics = [
+    { name: 'Rivers & Water Bodies', slug: 'river' },
+    { name: 'Mountains & Peaks', slug: 'mountains' },
+    { name: 'Glaciers & Lakes', slug: 'glaciers' },
+    { name: 'Passes & Valleys', slug: 'passes' },
+    { name: 'Dams & Hydro Projects', slug: 'dams' },
+    { name: 'Geography & Environment', slug: 'geography' },
+    { name: 'History & Heritage', slug: 'history' },
+    { name: 'Culture, Fairs & Festivals', slug: 'culture' },
+    { name: 'Economy & Agriculture', slug: 'economy' },
+    { name: 'Districts & Administration', slug: 'districts' },
+    { name: 'Wildlife & National Parks', slug: 'wildlife' },
+    { name: 'Temples & Pilgrimage', slug: 'temples' },
+  ];
+
+  standardStateTopics.forEach((st) => {
+    if (!topicMap.has(st.slug) && !topicMap.has(`${st.slug}s`)) {
+      topicMap.set(st.slug, st);
+    }
+  });
+
+  const result = Array.from(topicMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+
+  return res.status(200).json(
+    new ApiResponse(200, result, 'State topics retrieved successfully')
   );
 });
 

@@ -51,12 +51,12 @@ export default function MockTestFilterSidebar({
 
   return (
     <aside className={`w-full max-w-full min-w-0 lg:w-60 xl:w-64 shrink-0 space-y-4 lg:sticky lg:top-20 self-start ${className}`}>
-      
+
       {/* ========================================================================= */}
       {/* 1. COMPACT SEARCH BAR + MOBILE FILTER TRIGGER BUTTON */}
       {/* ========================================================================= */}
       <div className="bg-white border border-slate-200 rounded-lg sm:rounded-xl p-1.5 min-[360px]:p-2 lg:p-3.5 shadow-2xs space-y-3 w-full max-w-full min-w-0">
-        
+
         {/* Desktop Header Title (Desktop only) */}
         <div className="hidden lg:flex items-center justify-between pb-2.5 border-b border-slate-100">
           <div className="flex items-center space-x-2">
@@ -103,11 +103,10 @@ export default function MockTestFilterSidebar({
           <button
             type="button"
             onClick={() => setIsMobileOpen(true)}
-            className={`lg:hidden flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer shrink-0 ${
-              activeCount > 0
+            className={`lg:hidden flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer shrink-0 ${activeCount > 0
                 ? 'bg-sky-600 text-white border-sky-600 shadow-2xs'
                 : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-            }`}
+              }`}
           >
             <SlidersHorizontal size={13} className={activeCount > 0 ? 'text-white' : 'text-sky-600'} />
             <span>Filters</span>
@@ -123,7 +122,7 @@ export default function MockTestFilterSidebar({
         {/* DESKTOP STREAM & SUBJECT FILTERS (Always visible on desktop) */}
         {/* ========================================================================= */}
         <div className="hidden lg:block space-y-3 pt-1 w-full max-w-full min-w-0">
-          
+
           {/* 2. EXAM CATEGORY TABS (Desktop) */}
           <div className="space-y-1">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1 mb-1">
@@ -137,18 +136,16 @@ export default function MockTestFilterSidebar({
                   <button
                     key={cat.id}
                     onClick={() => onSelectCategory(cat.id)}
-                    className={`w-full flex items-center justify-between px-2.5 py-1.5 sm:py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                      isActive
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 sm:py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${isActive
                         ? 'bg-sky-600 text-white shadow-xs'
                         : 'text-slate-700 hover:bg-slate-100 hover:text-sky-600'
-                    }`}
+                      }`}
                   >
                     <span className="truncate text-left">{cat.name || cat.label}</span>
                     {cat.count !== undefined && (
                       <span
-                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ml-1.5 ${
-                          isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
-                        }`}
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ml-1.5 ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                          }`}
                       >
                         {cat.count}
                       </span>
@@ -179,11 +176,10 @@ export default function MockTestFilterSidebar({
               <div className="space-y-1 max-h-[220px] overflow-y-auto pr-1 scrollbar-thin">
                 <button
                   onClick={() => onSelectSubject('all')}
-                  className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
-                    selectedSubject === 'all'
+                  className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${selectedSubject === 'all'
                       ? 'bg-slate-100 text-sky-700 font-bold'
                       : 'text-slate-600 hover:bg-slate-50'
-                  }`}
+                    }`}
                 >
                   <span>All Subjects</span>
                   {selectedSubject === 'all' && <Check size={13} className="text-sky-600 shrink-0" />}
@@ -195,11 +191,10 @@ export default function MockTestFilterSidebar({
                     <button
                       key={sub.slug || sub._id}
                       onClick={() => onSelectSubject(isSelected ? 'all' : sub.slug || sub._id)}
-                      className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
-                        isSelected
+                      className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${isSelected
                           ? 'bg-sky-50 text-sky-700 font-bold border border-sky-200'
                           : 'text-slate-600 hover:bg-slate-50'
-                      }`}
+                        }`}
                     >
                       <span className="truncate">{sub.name}</span>
                       {isSelected ? (
@@ -259,7 +254,7 @@ export default function MockTestFilterSidebar({
 
           {/* Slide-up Bottom Drawer */}
           <div className="relative w-full max-h-[85vh] bg-white rounded-t-2xl shadow-2xl flex flex-col z-10 animate-in slide-in-from-bottom duration-300">
-            
+
             {/* Grab Handle */}
             <div className="pt-2 pb-1 flex justify-center cursor-pointer" onClick={() => setIsMobileOpen(false)}>
               <div className="w-10 h-1 bg-slate-300 rounded-full" />
@@ -302,7 +297,7 @@ export default function MockTestFilterSidebar({
 
             {/* Scrollable Filter Content */}
             <div className="p-3.5 overflow-y-auto space-y-4 flex-1">
-              
+
               {/* Exam Streams Grid */}
               <div>
                 <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 mb-2 flex items-center justify-between">
@@ -323,11 +318,10 @@ export default function MockTestFilterSidebar({
                       <button
                         key={cat.id}
                         onClick={() => onSelectCategory(cat.id)}
-                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left transition cursor-pointer ${
-                          isActive
+                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left transition cursor-pointer ${isActive
                             ? 'bg-sky-600 text-white shadow-2xs'
                             : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200/80'
-                        }`}
+                          }`}
                       >
                         <span className="truncate">{cat.name || cat.label}</span>
                         {cat.count !== undefined && (
@@ -358,11 +352,10 @@ export default function MockTestFilterSidebar({
                   <div className="grid grid-cols-2 gap-1.5 max-h-[220px] overflow-y-auto pr-1 scrollbar-thin">
                     <button
                       onClick={() => onSelectSubject('all')}
-                      className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left transition cursor-pointer ${
-                        selectedSubject === 'all'
+                      className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left transition cursor-pointer ${selectedSubject === 'all'
                           ? 'bg-sky-50 text-sky-700 border border-sky-300 font-bold'
                           : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200/80'
-                      }`}
+                        }`}
                     >
                       <span>All Subjects</span>
                       {selectedSubject === 'all' && <Check size={13} className="text-sky-600" />}
@@ -374,11 +367,10 @@ export default function MockTestFilterSidebar({
                         <button
                           key={sub.slug || sub._id}
                           onClick={() => onSelectSubject(isSelected ? 'all' : sub.slug || sub._id)}
-                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left transition cursor-pointer ${
-                            isSelected
+                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left transition cursor-pointer ${isSelected
                               ? 'bg-sky-50 text-sky-700 border border-sky-300 font-bold'
                               : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200/80'
-                          }`}
+                            }`}
                         >
                           <span className="truncate">{sub.name}</span>
                           {isSelected ? (

@@ -16,6 +16,16 @@ const questionSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    ans_info_image: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    question_image: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     marks: {
       type: Number,
       default: 1,
@@ -78,6 +88,36 @@ const questionSchema = new mongoose.Schema(
         type: String,
       },
     ],
+    years: [
+      {
+        type: Number,
+        index: true,
+      },
+    ],
+    appearances: [
+      {
+        exam: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: 'Exam',
+        },
+        exam_name: {
+          type: String,
+          default: '',
+        },
+        year: {
+          type: Number,
+        },
+        shift: {
+          type: String,
+          default: '',
+        },
+      },
+    ],
+    repeat_count: {
+      type: Number,
+      default: 0,
+      index: true,
+    },
     topic: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Topic',
@@ -137,6 +177,15 @@ const questionSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+questionSchema.index({ state: 1, examinations: 1 });
+questionSchema.index({ examinations: 1 });
+questionSchema.index({ repeat_count: -1, sql_id: -1 });
+questionSchema.index({ sql_id: -1, createdAt: -1 });
+questionSchema.index({ status: 1, sql_id: -1, createdAt: -1 });
+questionSchema.index({ mock_test_series: 1, sql_id: -1, createdAt: -1 });
+questionSchema.index({ subject: 1, sql_id: -1, createdAt: -1 });
+questionSchema.index({ state: 1, sql_id: -1, createdAt: -1 });
 
 const Question = mongoose.models.Question || mongoose.model('Question', questionSchema, 'questions');
 export default Question;

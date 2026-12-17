@@ -1,5 +1,7 @@
 import { generateSubSitemap } from '@/utils/sitemapGenerator';
 
-export async function GET() {
-  return generateSubSitemap('pages', 1);
+export const dynamic = 'force-dynamic';
+
+export async function GET(request) {
+  return generateSubSitemap('pages', 1, request);
 }

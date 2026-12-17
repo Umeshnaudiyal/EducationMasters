@@ -12,7 +12,7 @@ export async function generateMetadata({ params }) {
     )
     .replace(/\b\w/g, (c) => c.toUpperCase());
 
-  const title = `${deptName} Jobs 2026 - Latest Recruitment Notifications, Eligibility & Apply Online | Education Masters`;
+  const title = `${deptName} Jobs 2026 - Latest Recruitment Notifications, Eligibility & Apply Online`;
   const description = `Explore latest ${deptName} jobs, recruitment notifications, application deadlines, eligibility criteria, and pay scale updates. Apply online for active vacancies under ${deptName}.`;
   const canonical = `https://educationmasters.in/department/${rawSlug}/jobs/`;
 

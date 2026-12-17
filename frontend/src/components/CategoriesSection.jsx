@@ -174,8 +174,8 @@ export default function CategoriesSection({ onSelectCategory }) {
           </Link>
         </div>
 
-        {/* 6-Column × 2-Row Category Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 sm:gap-5">
+        {/* Category Grid (2 col mobile, 3 col small, 4 col tablet/medium, 6 col desktop) */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 sm:gap-4 md:gap-5">
           {POPULAR_CATEGORIES.map((cat) => (
             <Link
               key={cat.id}

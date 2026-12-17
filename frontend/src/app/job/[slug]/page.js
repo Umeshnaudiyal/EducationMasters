@@ -2,12 +2,14 @@ import { notFound } from 'next/navigation';
 import SingleArticlePage from '@/components/SingleArticlePage';
 import { fetchPageData, generatePageMetadata, generateJsonLd } from '@/utils/seo';
 
+export const dynamic = 'force-dynamic';
+
 export async function generateMetadata({ params }) {
   const { slug } = await params;
   const result = await fetchPageData(slug, 'job');
   if (!result) {
     return {
-      title: 'Page Not Found | Education Masters',
+      title: 'Page Not Found',
       description: 'The requested job posting was not found.',
     };
   }

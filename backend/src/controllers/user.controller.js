@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiResponse from '../utils/apiResponse.js';
 import ApiError from '../utils/apiError.js';
@@ -5,6 +6,7 @@ import User from '../models/user.model.js';
 import RolePermission from '../models/rolePermission.model.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { getPublishedStatusFilter } from '../utils/publishFilter.js';
 
 // Helper to resolve user from request
 const resolveUserFromReq = async (req) => {
@@ -320,10 +322,22 @@ export const getAllUsers = asyncHandler(async (req, res) => {
   }
 
   if (status && status !== 'all') {
-    query.active = status === 'active' ? 1 : 0;
+    if (status === 'active') {
+      query.active = 1;
+      query.deleted_at = null;
+    } else if (status === 'inactive' || status === 'deactivated') {
+      query.$or = [{ active: 0 }, { deleted_at: { $ne: null } }];
+    } else if (status === 'trash' || status === 'trashed') {
+      query.$or = [{ deleted_at: { $ne: null } }, { active: 0 }];
+    }
   }
 
-  const [users, total, roleCounts, trashedCount] = await Promise.all([
+  const provider = (req.query.provider || '').toLowerCase();
+  if (provider && provider !== 'all') {
+    query.auth_provider = provider;
+  }
+
+  const [users, total, roleCounts, trashedCount, endUsersTotal, endUsersActive, endUsersInactive, endUsersGoogle] = await Promise.all([
     User.find(query)
       .populate('institute_id', 'name slug city state logo')
       .select('-password')
@@ -335,7 +349,11 @@ export const getAllUsers = asyncHandler(async (req, res) => {
     User.aggregate([
       { $group: { _id: '$role', count: { $sum: 1 } } }
     ]),
-    User.countDocuments({ $or: [{ deleted_at: { $ne: null } }, { active: 0 }] })
+    User.countDocuments({ $or: [{ deleted_at: { $ne: null } }, { active: 0 }] }),
+    User.countDocuments({ role: { $in: ['user', 'subscriber'] } }),
+    User.countDocuments({ role: { $in: ['user', 'subscriber'] }, active: 1, deleted_at: null }),
+    User.countDocuments({ role: { $in: ['user', 'subscriber'] }, $or: [{ active: 0 }, { deleted_at: { $ne: null } }] }),
+    User.countDocuments({ role: { $in: ['user', 'subscriber'] }, auth_provider: 'google' }),
   ]);
 
   const stats = {
@@ -345,6 +363,13 @@ export const getAllUsers = asyncHandler(async (req, res) => {
     writers: 0,
     endUsers: 0,
     trashed: trashedCount || 81,
+    registered: {
+      all: endUsersTotal || 0,
+      active: endUsersActive || 0,
+      inactive: endUsersInactive || 0,
+      google: endUsersGoogle || 0,
+      trashed: endUsersInactive || 0,
+    },
   };
 
   roleCounts.forEach(r => {
@@ -565,12 +590,13 @@ export const getPublicAuthorProfile = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'Author identifier is required');
   }
 
-  const isObjectId = /^[0-9a-fA-F]{24}$/.test(String(slug).trim());
+  const isObjectId = mongoose.Types.ObjectId.isValid(String(slug).trim()) && /^[0-9a-fA-F]{24}$/.test(String(slug).trim());
   const numId = Number(slug);
 
   const queryConditions = [
     { nicename: slug },
     { nicename: new RegExp(`^${slug}$`, 'i') },
+    { nicename: new RegExp(`^${slug}(-\\d+)?$`, 'i') },
     { name: new RegExp(`^${slug.replace(/-/g, ' ')}$`, 'i') },
     { name: slug },
   ];
@@ -582,11 +608,43 @@ export const getPublicAuthorProfile = asyncHandler(async (req, res) => {
     queryConditions.push({ sql_id: numId });
   }
 
-  let user = await User.findOne({ $or: queryConditions }).select(
+  const authorRoles = ['author', 'writer', 'editor', 'admin', 'superadmin'];
+
+  // 1. Try to find a content creator first (author, editor, admin, writer)
+  let user = await User.findOne({
+    $and: [
+      { $or: queryConditions },
+      { role: { $in: authorRoles } },
+    ],
+  }).select(
     'name nicename email image bio role website twitter facebook instagram linkedin youtube createdAt created_at sql_id'
   );
 
-  // If not found by exact condition, fallback search
+  // 2. If no author/creator matched, try exact match on all users
+  if (!user) {
+    user = await User.findOne({ $or: queryConditions }).select(
+      'name nicename email image bio role website twitter facebook instagram linkedin youtube createdAt created_at sql_id'
+    );
+  }
+
+  // 3. Fallback regex search prioritizing authors/creators
+  if (!user) {
+    user = await User.findOne({
+      $and: [
+        {
+          $or: [
+            { nicename: new RegExp(slug, 'i') },
+            { name: new RegExp(slug.replace(/[-_]/g, '.*'), 'i') },
+          ],
+        },
+        { role: { $in: authorRoles } },
+      ],
+    }).select(
+      'name nicename email image bio role website twitter facebook instagram linkedin youtube createdAt created_at sql_id'
+    );
+  }
+
+  // 4. Fallback regex search on all users
   if (!user) {
     user = await User.findOne({
       $or: [
@@ -608,10 +666,21 @@ export const getPublicAuthorProfile = asyncHandler(async (req, res) => {
   const AdmitCard = (await import('../models/admitCard.model.js')).default;
   const Result = (await import('../models/result.model.js')).default;
   const Exam = (await import('../models/exam.model.js')).default;
+  const Syllabus = (await import('../models/syllabus.model.js')).default;
 
-  const authorFilter = {
-    $or: [{ author: user._id }, ...(user.sql_id ? [{ user_id: user.sql_id }] : [])],
-  };
+  const userObjId = mongoose.Types.ObjectId.isValid(user._id) ? new mongoose.Types.ObjectId(user._id) : null;
+  const authorConditions = [
+    { author: user._id },
+    ...(userObjId ? [{ author: userObjId }] : []),
+    ...(user.sql_id ? [{ user_id: user.sql_id }, { user_id: Number(user.sql_id) }] : []),
+    { created_by: user._id },
+    ...(userObjId ? [{ created_by: userObjId }] : []),
+    { editor: user._id },
+    ...(userObjId ? [{ editor: userObjId }] : []),
+  ];
+  const authorFilter = { $or: authorConditions };
+
+  const publishedStatus = getPublishedStatusFilter();
 
   // Fetch real counts and recent items for this author in parallel
   const [
@@ -620,49 +689,58 @@ export const getPublicAuthorProfile = asyncHandler(async (req, res) => {
     admitCardsCount,
     resultsCount,
     examsCount,
+    syllabusesCount,
     recentBlogs,
     recentJobs,
     recentAdmitCards,
     recentResults,
     recentExams,
+    recentSyllabuses,
   ] = await Promise.all([
-    Blog.countDocuments({ ...authorFilter, status: { $nin: ['trash', 'trashed', 'Trashed'] } }),
-    Job.countDocuments({ ...authorFilter, status: { $nin: ['trash', 'trashed', 'Trashed'] } }),
-    AdmitCard.countDocuments({ ...authorFilter, status: { $nin: ['trash', 'trashed', 'Trashed'] } }),
-    Result.countDocuments({ ...authorFilter, status: { $nin: ['trash', 'trashed', 'Trashed'] } }),
-    Exam.countDocuments({ ...authorFilter }),
-    Blog.find({ ...authorFilter, status: { $nin: ['trash', 'trashed', 'Trashed'] } })
+    Blog.countDocuments({ ...authorFilter, status: publishedStatus }),
+    Job.countDocuments({ ...authorFilter, status: publishedStatus }),
+    AdmitCard.countDocuments({ ...authorFilter, status: publishedStatus }),
+    Result.countDocuments({ ...authorFilter, status: publishedStatus }),
+    Exam.countDocuments({ ...authorFilter, status: publishedStatus }),
+    Syllabus.countDocuments({ ...authorFilter, status: publishedStatus }),
+    Blog.find({ ...authorFilter, status: publishedStatus })
       .sort({ createdAt: -1, created_at: -1 })
       .limit(30)
       .populate('featured_media', 'path file alt name')
       .select('title slug image featured_media description createdAt created_at categories')
       .lean(),
-    Job.find({ ...authorFilter, status: { $nin: ['trash', 'trashed', 'Trashed'] } })
+    Job.find({ ...authorFilter, status: publishedStatus })
       .sort({ createdAt: -1, created_at: -1 })
       .limit(30)
       .populate('featured_media', 'path file alt name')
       .select('title slug image featured_media description app_ends createdAt created_at dept state')
       .lean(),
-    AdmitCard.find({ ...authorFilter, status: { $nin: ['trash', 'trashed', 'Trashed'] } })
+    AdmitCard.find({ ...authorFilter, status: publishedStatus })
       .sort({ createdAt: -1, created_at: -1 })
       .limit(30)
       .populate('featured_media', 'path file alt name')
       .select('title slug image featured_media description createdAt created_at department')
       .lean(),
-    Result.find({ ...authorFilter, status: { $nin: ['trash', 'trashed', 'Trashed'] } })
+    Result.find({ ...authorFilter, status: publishedStatus })
       .sort({ createdAt: -1, created_at: -1 })
       .limit(30)
       .populate('featured_media', 'path file alt name')
       .select('title slug image featured_media description createdAt created_at department')
       .lean(),
-    Exam.find({ ...authorFilter })
+    Exam.find({ ...authorFilter, status: publishedStatus })
       .sort({ createdAt: -1, created_at: -1 })
       .limit(30)
       .select('name slug image description createdAt created_at')
       .lean(),
+    Syllabus.find({ ...authorFilter, status: publishedStatus })
+      .sort({ createdAt: -1, created_at: -1 })
+      .limit(30)
+      .populate('featured_media', 'path file alt name')
+      .select('title slug image featured_media description exam_name dept post conducting_authority createdAt created_at')
+      .lean(),
   ]);
 
-  const totalPosts = blogsCount + jobsCount + admitCardsCount + resultsCount + examsCount;
+  const totalPosts = blogsCount + jobsCount + admitCardsCount + resultsCount + examsCount + syllabusesCount;
 
   // Real chart data breakdown
   const chartData = [
@@ -704,6 +782,18 @@ export const getPublicAuthorProfile = asyncHandler(async (req, res) => {
     },
   ];
 
+  if (syllabusesCount > 0) {
+    chartData.push({
+      name: 'Exam Syllabuses',
+      type: 'syllabus',
+      count: syllabusesCount,
+      percent: totalPosts > 0 ? Math.round((syllabusesCount / totalPosts) * 100) : 0,
+      color: '#7c3aed',
+      secondaryColor: '#8b5cf6',
+      icon: '📖',
+    });
+  }
+
   if (examsCount > 0) {
     chartData.push({
       name: 'Examinations',
@@ -727,6 +817,8 @@ export const getPublicAuthorProfile = asyncHandler(async (req, res) => {
           admitCards: admitCardsCount,
           results: resultsCount,
           exams: examsCount,
+          syllabuses: syllabusesCount,
+          syllabus: syllabusesCount,
           total: totalPosts,
         },
         chartData,
@@ -736,6 +828,8 @@ export const getPublicAuthorProfile = asyncHandler(async (req, res) => {
           admitCards: recentAdmitCards,
           results: recentResults,
           exams: recentExams,
+          syllabuses: recentSyllabuses,
+          syllabus: recentSyllabuses,
         },
       },
       'Author profile and published content fetched successfully'
@@ -758,7 +852,9 @@ export const getPublicAuthorsList = asyncHandler(async (req, res) => {
   const Result = (await import('../models/result.model.js')).default;
   const Question = (await import('../models/question.model.js')).default;
 
-  // Run aggregations across content collections in parallel
+  const publishedStatus = getPublishedStatusFilter();
+
+  // Run aggregations across published content collections in parallel
   const [
     blogAuthorCounts,
     blogSqlCounts,
@@ -771,39 +867,39 @@ export const getPublicAuthorsList = asyncHandler(async (req, res) => {
     questionAuthorCounts
   ] = await Promise.all([
     Blog.aggregate([
-      { $match: { author: { $ne: null }, status: { $ne: 'trash' } } },
+      { $match: { author: { $ne: null }, status: publishedStatus } },
       { $group: { _id: '$author', count: { $sum: 1 } } }
     ]),
     Blog.aggregate([
-      { $match: { user_id: { $ne: null }, status: { $ne: 'trash' } } },
+      { $match: { user_id: { $ne: null }, status: publishedStatus } },
       { $group: { _id: '$user_id', count: { $sum: 1 } } }
     ]),
     Job.aggregate([
-      { $match: { author: { $ne: null }, status: { $ne: 'trash' } } },
+      { $match: { author: { $ne: null }, status: publishedStatus } },
       { $group: { _id: '$author', count: { $sum: 1 } } }
     ]),
     Job.aggregate([
-      { $match: { user_id: { $ne: null }, status: { $ne: 'trash' } } },
+      { $match: { user_id: { $ne: null }, status: publishedStatus } },
       { $group: { _id: '$user_id', count: { $sum: 1 } } }
     ]),
     AdmitCard.aggregate([
-      { $match: { author: { $ne: null }, status: { $ne: 'trash' } } },
+      { $match: { author: { $ne: null }, status: publishedStatus } },
       { $group: { _id: '$author', count: { $sum: 1 } } }
     ]),
     AdmitCard.aggregate([
-      { $match: { user_id: { $ne: null }, status: { $ne: 'trash' } } },
+      { $match: { user_id: { $ne: null }, status: publishedStatus } },
       { $group: { _id: '$user_id', count: { $sum: 1 } } }
     ]),
     Result.aggregate([
-      { $match: { author: { $ne: null }, status: { $ne: 'trash' } } },
+      { $match: { author: { $ne: null }, status: publishedStatus } },
       { $group: { _id: '$author', count: { $sum: 1 } } }
     ]),
     Result.aggregate([
-      { $match: { user_id: { $ne: null }, status: { $ne: 'trash' } } },
+      { $match: { user_id: { $ne: null }, status: publishedStatus } },
       { $group: { _id: '$user_id', count: { $sum: 1 } } }
     ]),
     Question.aggregate([
-      { $match: { author: { $ne: null } } },
+      { $match: { author: { $ne: null }, status: publishedStatus } },
       { $group: { _id: '$author', count: { $sum: 1 } } }
     ]),
   ]);

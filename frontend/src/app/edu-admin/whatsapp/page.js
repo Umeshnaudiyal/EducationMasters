@@ -591,7 +591,7 @@ export default function WhatsAppIntegrationPage() {
                         <div className="flex items-center gap-2">
                           <h3 className="text-sm font-bold text-slate-900">{worker.name}</h3>
                           {worker.isDefault && (
-                            <span className="px-1.5 py-0.2 bg-blue-50 text-blue-700 text-[10px] font-extrabold rounded-md border border-blue-200">
+                            <span className="px-1.5 py-0.2 bg-blue-50 text-blue-700 text-[10px] font-bold rounded-md border border-blue-200">
                               DEFAULT
                             </span>
                           )}

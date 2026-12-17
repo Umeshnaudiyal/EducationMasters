@@ -4,6 +4,8 @@ import React, { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import MockTestSeriesForm from '@/components/admin/MockTestSeriesForm';
+import { useSession } from 'next-auth/react';
+import { getAuthToken } from '@/utils/auth';
 import { BACKEND_URL } from '@/utils/api';
 
 const API_BASE = BACKEND_URL;
@@ -11,16 +13,24 @@ const API_BASE = BACKEND_URL;
 export default function EditMockTestSeriesPage() {
   const params = useParams();
   const id = params?.id;
+  const { data: session, status: sessionStatus } = useSession();
   const [seriesData, setSeriesData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    if (!id) return;
+    if (!id || sessionStatus === 'loading') return;
     const fetchSeries = async () => {
       try {
         setLoading(true);
-        const res = await fetch(`${API_BASE}/apis/v1/mock-test-series/${id}`);
+        const token = getAuthToken(session);
+        const res = await fetch(`${API_BASE}/apis/v1/mock-test-series/${id}`, {
+          cache: 'no-store',
+          headers: {
+            'x-bypass-cache': '1',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+        });
         const data = await res.json();
         if (data.success && data.data) {
           setSeriesData(data.data);
@@ -35,7 +45,7 @@ export default function EditMockTestSeriesPage() {
       }
     };
     fetchSeries();
-  }, [id]);
+  }, [id, session, sessionStatus]);
 
   if (loading) {
     return (

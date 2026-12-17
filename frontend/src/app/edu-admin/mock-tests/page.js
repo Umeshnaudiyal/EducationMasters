@@ -30,11 +30,12 @@ import { getAuthToken } from '@/utils/auth';
 import DeleteConfirmModal from '@/components/admin/DeleteConfirmModal';
 import { toast } from '@/context/ToastContext';
 import { BACKEND_URL } from '@/utils/api';
+import { formatDate } from '@/utils/date';
 
 const API_BASE = BACKEND_URL;
 
 export default function MockTestSeriesListPage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const [seriesList, setSeriesList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
@@ -61,12 +62,21 @@ export default function MockTestSeriesListPage() {
 
   const [serverMessage, setServerMessage] = useState(null);
   const [deleteModal, setDeleteModal] = useState({ isOpen: false, item: null, isLoading: false, isBulk: false });
+  const [togglingId, setTogglingId] = useState(null);
 
   // Fetch exams for filter dropdown
   useEffect(() => {
+    if (sessionStatus === 'loading') return;
     const fetchExams = async () => {
       try {
-        const res = await fetch(`${API_BASE}/apis/v1/exams?limit=100`);
+        const token = getAuthToken(session);
+        const res = await fetch(`${API_BASE}/apis/v1/exams?limit=100`, {
+          cache: 'no-store',
+          headers: {
+            'x-bypass-cache': '1',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+        });
         const data = await res.json();
         if (data.success) {
           setExams(data.data || []);
@@ -76,10 +86,11 @@ export default function MockTestSeriesListPage() {
       }
     };
     fetchExams();
-  }, []);
+  }, [session, sessionStatus]);
 
   // Fetch Mock Test Series
   const fetchSeries = useCallback(async () => {
+    if (sessionStatus === 'loading') return;
     try {
       setLoading(true);
       const params = new URLSearchParams({
@@ -90,7 +101,14 @@ export default function MockTestSeriesListPage() {
       if (activeSearch) params.set('search', activeSearch);
       if (examFilter && examFilter !== 'all') params.set('exam', examFilter);
 
-      const res = await fetch(`${API_BASE}/apis/v1/mock-test-series?${params.toString()}`);
+      const token = getAuthToken(session);
+      const res = await fetch(`${API_BASE}/apis/v1/mock-test-series?${params.toString()}`, {
+        cache: 'no-store',
+        headers: {
+          'x-bypass-cache': '1',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
       const data = await res.json();
 
       if (data.success) {
@@ -109,7 +127,7 @@ export default function MockTestSeriesListPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, activeSearch, statusFilter, examFilter]);
+  }, [page, activeSearch, statusFilter, examFilter, session, sessionStatus]);
 
   useEffect(() => {
     fetchSeries();
@@ -189,6 +207,51 @@ export default function MockTestSeriesListPage() {
       toast.error(errMsg);
     } finally {
       setBulkLoading(false);
+    }
+  };
+
+  // Direct Toggle Single Series Status (Published <-> Draft)
+  const handleToggleStatus = async (series) => {
+    if (togglingId) return;
+    const isCurrentlyPublished = (series.status || '').toLowerCase().includes('pub');
+    const nextStatus = isCurrentlyPublished ? 'Draft' : 'Published';
+    const action = isCurrentlyPublished ? 'draft' : 'publish';
+
+    // Optimistic UI update
+    setSeriesList((prev) =>
+      prev.map((s) => (s._id === series._id ? { ...s, status: nextStatus } : s))
+    );
+    setTogglingId(series._id);
+
+    try {
+      const token = getAuthToken(session);
+      const res = await fetch(`${API_BASE}/apis/v1/mock-test-series/bulk-action`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ action, ids: [series._id] }),
+      });
+
+      const data = await res.json();
+      if (res.ok && data.success) {
+        toast.success(`"${series.title}" marked as ${nextStatus}.`);
+        fetchSeries();
+      } else {
+        setSeriesList((prev) =>
+          prev.map((s) => (s._id === series._id ? { ...s, status: series.status } : s))
+        );
+        toast.error(data.message || 'Failed to update series status.');
+      }
+    } catch (err) {
+      console.error('Toggle status error:', err);
+      setSeriesList((prev) =>
+        prev.map((s) => (s._id === series._id ? { ...s, status: series.status } : s))
+      );
+      toast.error('Network error toggling series status.');
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -587,17 +650,46 @@ export default function MockTestSeriesListPage() {
                         </span>
                       </td>
 
-                      {/* Status */}
+                      {/* Status Toggle */}
                       <td className="p-3 text-center">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${
-                            isPublished
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {series.status || 'Published'}
-                        </span>
+                        {(() => {
+                          const isToggling = togglingId === series._id;
+
+                          return (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={isPublished}
+                              disabled={isToggling}
+                              onClick={() => handleToggleStatus(series)}
+                              className={`group inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all shadow-2xs cursor-pointer select-none disabled:opacity-60 disabled:cursor-wait ${
+                                isPublished
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100/90 hover:border-emerald-400 active:scale-95'
+                                  : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100/90 hover:border-amber-400 active:scale-95'
+                              }`}
+                              title={`Status: ${isPublished ? 'Published' : 'Draft'} (Click to toggle)`}
+                            >
+                              {/* Switch Track & Knob */}
+                              <span
+                                className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors duration-200 ease-in-out ${
+                                  isPublished ? 'bg-emerald-600' : 'bg-slate-300'
+                                }`}
+                              >
+                                {isToggling ? (
+                                  <Loader2 size={10} className="absolute inset-0 m-auto animate-spin text-white" />
+                                ) : (
+                                  <span
+                                    className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition duration-200 ease-in-out ${
+                                      isPublished ? 'translate-x-3.5' : 'translate-x-0.5'
+                                    }`}
+                                  />
+                                )}
+                              </span>
+
+                              <span className="capitalize">{isPublished ? 'Published' : 'Draft'}</span>
+                            </button>
+                          );
+                        })()}
                       </td>
 
                       {/* Date */}

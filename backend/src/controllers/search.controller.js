@@ -100,7 +100,7 @@ export const globalSearch = async (req, res, next) => {
           conditions.push({ [field]: { $regex: tok.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&'), $options: 'i' } });
         });
       });
-      return { status: { $in: ['publish', 'published', 'active', null] }, $or: conditions };
+      return { status: { $in: ['publish', 'published', 'active', 'Publish', 'Published', 'Active'] }, $or: conditions };
     };
 
     // Perform queries concurrently across models
@@ -258,6 +258,7 @@ export const globalSearch = async (req, res, next) => {
     if (typeFilter === 'all' || typeFilter === 'mcq' || typeFilter === 'mcqs' || typeFilter === 'question') {
       fetchPromises.push(
         Question.find({
+          status: { $in: ['publish', 'published', 'active', 'Publish', 'Published', 'Active'] },
           $or: [
             { question: regexContains },
             { 'topic.name': regexContains },

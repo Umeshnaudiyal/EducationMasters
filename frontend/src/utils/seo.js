@@ -187,6 +187,7 @@ export function generateJsonLd({ result, slug, canonicalPath }) {
   const isJob = result?.type === 'job' || canonicalPath.includes('/job');
   const isResult = result?.type === 'result' || canonicalPath.includes('/result');
   const isAdmitCard = result?.type === 'admit-card' || canonicalPath.includes('/admit-card');
+  const isSyllabus = result?.type === 'syllabus' || canonicalPath.includes('/syllabus');
   const canonicalUrl = `${SITE_URL}${canonicalPath.startsWith('/') ? canonicalPath : '/' + canonicalPath}`;
   const authorName = data?.author?.name || data?.author?.nicename || 'Vikash Suyal';
   const authorBio = data?.author?.bio || 'Education expert and founder of EducationMasters.in.';
@@ -211,8 +212,8 @@ export function generateJsonLd({ result, slug, canonicalPath }) {
       {
         '@type': 'ListItem',
         'position': 2,
-        'name': isJob ? 'Jobs' : (isAdmitCard ? 'Admit Cards' : (isResult ? 'Results' : 'Articles')),
-        'item': isJob ? `${SITE_URL}/jobs` : (isAdmitCard ? `${SITE_URL}/admit-cards` : (isResult ? `${SITE_URL}/results` : `${SITE_URL}/category/articles`))
+        'name': isSyllabus ? 'Syllabus' : (isJob ? 'Jobs' : (isAdmitCard ? 'Admit Cards' : (isResult ? 'Results' : 'Articles'))),
+        'item': isSyllabus ? `${SITE_URL}/syllabus` : (isJob ? `${SITE_URL}/jobs` : (isAdmitCard ? `${SITE_URL}/admit-cards` : (isResult ? `${SITE_URL}/results` : `${SITE_URL}/category/articles`)))
       },
       {
         '@type': 'ListItem',
@@ -297,7 +298,7 @@ export function generateJsonLd({ result, slug, canonicalPath }) {
     lastDate: data.app_ends || data.dates?.last_date,
     openings: data.total_posts || data.posts,
     eligibility: stripHtml(data.eligibility || ''),
-    fees: typeof data.fees === 'string' ? stripHtml(data.fees) : (data.fees?.gen_fee ? `Gen/OBC: ₹${data.fees.gen_fee}` : ''),
+    fees: typeof data.fees === 'string' ? stripHtml(data.fees) : (typeof data.application_fee === 'string' ? stripHtml(data.application_fee) : (data.fees?.fee_mode ? stripHtml(data.fees.fee_mode) : (data.fees?.gen_fee ? `Gen/OBC: ₹${data.fees.gen_fee}` : ''))),
     examDate: data.exam_date || data.dates?.exam_date,
     rDate: data.exam_rdate || data.result_date
   });
@@ -416,27 +417,67 @@ export function generateJsonLd({ result, slug, canonicalPath }) {
  * Build dynamic FAQPage schema for Google Search rich snippets
  */
 export function buildFaqSchema({ type, data, title, dept, lastDate, openings, eligibility, fees, examDate, rDate }) {
-  if (data?.faq_content && typeof data.faq_content === 'string' && data.faq_content.trim().length > 10) {
-    const qMatches = data.faq_content.match(/<h[3-6][^>]*>(.*?)<\/h[3-6]>\s*<p[^>]*>(.*?)<\/p>/gi);
+  // 1. Highest Priority: Explicit structured FAQs array (Jobs, Blogs, Admit Cards, Results)
+  let userFaqs = [];
+  if (Array.isArray(data?.faqs) && data.faqs.length > 0) {
+    userFaqs = data.faqs;
+  } else if (Array.isArray(data?.data?.faqs) && data.data.faqs.length > 0) {
+    userFaqs = data.data.faqs;
+  } else if (Array.isArray(data?.resultDetails?.faqItems) && data.resultDetails.faqItems.length > 0) {
+    userFaqs = data.resultDetails.faqItems;
+  } else if (typeof data?.faqs === 'string' && data.faqs.trim().startsWith('[')) {
+    try {
+      userFaqs = JSON.parse(data.faqs);
+    } catch (e) {
+      userFaqs = [];
+    }
+  }
+
+  if (Array.isArray(userFaqs) && userFaqs.length > 0) {
+    const validQuestions = userFaqs
+      .filter((f) => f && typeof f === 'object' && f.question && f.answer)
+      .map((f) => ({
+        '@type': 'Question',
+        'name': stripHtml(f.question).trim(),
+        'acceptedAnswer': {
+          '@type': 'Answer',
+          'text': stripHtml(f.answer).trim(),
+        },
+      }))
+      .filter((q) => q.name && q.acceptedAnswer.text);
+
+    if (validQuestions.length > 0) {
+      return {
+        '@context': 'https://schema.org',
+        '@type': 'FAQPage',
+        'mainEntity': validQuestions,
+      };
+    }
+  }
+
+  // 2. Secondary: Legacy HTML FAQ content
+  const legacyHtml = data?.faq_content || data?.data?.faq_content;
+  if (legacyHtml && typeof legacyHtml === 'string' && legacyHtml.trim().length > 10) {
+    const qMatches = legacyHtml.match(/<(?:h[3-6]|strong|b)[^>]*>(.*?)<\/(?:h[3-6]|strong|b)>\s*<(?:p|div)[^>]*>(.*?)<\/(?:p|div)>/gi);
     if (qMatches && qMatches.length > 0) {
-      const parsedQuestions = qMatches.slice(0, 6).map(block => {
-        const qMatch = block.match(/<h[3-6][^>]*>(.*?)<\/h[3-6]>/i);
-        const aMatch = block.match(/<p[^>]*>(.*?)<\/p>/i);
+      const parsedQuestions = qMatches.slice(0, 10).map((block) => {
+        const qMatch = block.match(/<(?:h[3-6]|strong|b)[^>]*>(.*?)<\/(?:h[3-6]|strong|b)>/i);
+        const aMatch = block.match(/<(?:p|div)[^>]*>(.*?)<\/(?:p|div)>/i);
         return {
           '@type': 'Question',
           'name': stripHtml(qMatch ? qMatch[1] : ''),
           'acceptedAnswer': {
             '@type': 'Answer',
-            'text': stripHtml(aMatch ? aMatch[1] : '')
-          }
+            'text': stripHtml(aMatch ? aMatch[1] : ''),
+          },
         };
-      }).filter(q => q.name && q.acceptedAnswer.text);
+      }).filter((q) => q.name && q.acceptedAnswer.text);
 
       if (parsedQuestions.length > 0) {
         return {
           '@context': 'https://schema.org',
           '@type': 'FAQPage',
-          'mainEntity': parsedQuestions
+          'mainEntity': parsedQuestions,
         };
       }
     }
@@ -544,6 +585,73 @@ export function buildFaqSchema({ type, data, title, dept, lastDate, openings, el
   };
 }
 
+/**
+ * Build FAQPage JSON-LD schema from structured FAQ items and/or rich-editor HTML blocks
+ * (Used on Calculator pages and all Single State Page sections)
+ */
+export function buildFaqSchemaFromItemsAndHtml({ faqs = [], htmlBlocks = [] } = {}) {
+  const seen = new Set();
+  const entities = [];
+
+  const pushPair = (rawQ, rawA) => {
+    const cleanQ = stripHtml(String(rawQ || ''))
+      .replace(/^(?:Q\d*|Question)\s*[:.\-]\s*/i, '')
+      .trim();
+    const cleanA = stripHtml(String(rawA || ''))
+      .replace(/^(?:A|Ans|Answer)\s*[:.\-]\s*/i, '')
+      .trim();
+    if (!cleanQ || !cleanA) return;
+    const key = cleanQ.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    entities.push({
+      '@type': 'Question',
+      name: cleanQ,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: cleanA,
+      },
+    });
+  };
+
+  if (Array.isArray(faqs)) {
+    faqs.forEach((item) => {
+      if (item && typeof item === 'object' && item.question && item.answer) {
+        pushPair(item.question, item.answer);
+      }
+    });
+  }
+
+  if (entities.length === 0 && Array.isArray(htmlBlocks)) {
+    for (const rawHtml of htmlBlocks) {
+      if (!rawHtml || typeof rawHtml !== 'string') continue;
+
+      // Pattern 1: Heading or bold question followed by paragraph/div/list answer
+      const blockRegex =
+        /<(?:h[2-6]|p|div)[^>]*>\s*(?:<(?:strong|b)[^>]*>)?\s*((?:Q\d*\s*[:.\-]|Question\s*[:.\-])?[^<]{6,}?\??)\s*(?:<\/(?:strong|b)>)?\s*<\/(?:h[2-6]|p|div)>\s*<(p|div|ul|ol)[^>]*>([\s\S]*?)<\/\2>/gi;
+      let match;
+      while ((match = blockRegex.exec(rawHtml)) !== null && entities.length < 15) {
+        const candidateQ = stripHtml(match[1]).trim();
+        const candidateA = stripHtml(match[3]).trim();
+        const looksLikeQuestion =
+          candidateQ.endsWith('?') ||
+          /^(?:Q\d*|Question)\s*[:.\-]/i.test(candidateQ);
+        if (looksLikeQuestion && candidateA.length >= 5) {
+          pushPair(candidateQ, candidateA);
+        }
+      }
+    }
+  }
+
+  if (entities.length === 0) return null;
+
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: entities,
+  };
+}
+
 
 
 /**
@@ -565,15 +673,66 @@ export function stripHtml(html) {
 }
 
 /**
+ * Server-side helper to read the caller's auth token from NextAuth session cookies
+ * to allow authorized edu-admin portal users to preview pending/draft articles.
+ */
+export async function getRequestAuthToken() {
+  if (typeof window !== 'undefined') return null;
+  try {
+    const { cookies } = await import('next/headers');
+    const cookieStore = await cookies();
+    const nextAuthToken =
+      cookieStore.get('next-auth.session-token')?.value ||
+      cookieStore.get('__Secure-next-auth.session-token')?.value;
+
+    if (nextAuthToken) {
+      const { decode } = await import('next-auth/jwt');
+      const NEXTAUTH_SECRET =
+        process.env.NEXTAUTH_SECRET ||
+        'educationmasters_nextauth_secret_2026_super_secure_key';
+      const decoded = await decode({
+        token: nextAuthToken,
+        secret: NEXTAUTH_SECRET,
+      });
+      if (decoded?.accessToken) {
+        return decoded.accessToken;
+      }
+    }
+
+    const directToken = cookieStore.get('token')?.value || cookieStore.get('accessToken')?.value;
+    if (directToken) return directToken;
+  } catch {
+    // Sitemaps, static generation, or non-request context: gracefully return null
+  }
+  return null;
+}
+
+/**
  * Server-side fetch helper for articles and jobs with graceful fallback
  */
-export async function fetchPageData(slug, preferredType = 'auto') {
+export async function fetchPageData(slug, preferredType = 'auto', customToken = null) {
   if (!slug) return null;
 
+  const authToken = customToken || (await getRequestAuthToken());
+  const headers = {
+    'Cache-Control': 'no-cache, no-store, must-revalidate',
+    Pragma: 'no-cache',
+    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+  };
+
   try {
+    // 0. If explicitly a syllabus
+    if (preferredType === 'syllabus') {
+      const res = await fetch(`${API_BASE}/syllabus/${slug}`, { cache: 'no-store', headers });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.data) return { data: json.data, type: 'syllabus' };
+      }
+    }
+
     // 1. If explicitly a result
     if (preferredType === 'result') {
-      const res = await fetch(`${API_BASE}/results/${slug}`, { next: { revalidate: 60 } });
+      const res = await fetch(`${API_BASE}/results/${slug}`, { cache: 'no-store', headers });
       if (res.ok) {
         const json = await res.json();
         if (json?.data) return { data: json.data, type: 'result' };
@@ -582,7 +741,7 @@ export async function fetchPageData(slug, preferredType = 'auto') {
 
     // 2. If explicitly an admit-card
     if (preferredType === 'admit-card') {
-      const res = await fetch(`${API_BASE}/admit-cards/${slug}`, { next: { revalidate: 60 } });
+      const res = await fetch(`${API_BASE}/admit-cards/${slug}`, { cache: 'no-store', headers });
       if (res.ok) {
         const json = await res.json();
         if (json?.data) return { data: json.data, type: 'admit-card' };
@@ -591,7 +750,7 @@ export async function fetchPageData(slug, preferredType = 'auto') {
 
     // 3. If explicitly a job
     if (preferredType === 'job') {
-      const res = await fetch(`${API_BASE}/jobs/${slug}`, { next: { revalidate: 60 } });
+      const res = await fetch(`${API_BASE}/jobs/${slug}`, { cache: 'no-store', headers });
       if (res.ok) {
         const json = await res.json();
         if (json?.data) return { data: json.data, type: 'job' };
@@ -599,7 +758,7 @@ export async function fetchPageData(slug, preferredType = 'auto') {
     }
 
     // 4. Try blogs API
-    const blogRes = await fetch(`${API_BASE}/blogs/${slug}`, { next: { revalidate: 60 } });
+    const blogRes = await fetch(`${API_BASE}/blogs/${slug}`, { cache: 'no-store', headers });
     if (blogRes.ok) {
       const blogJson = await blogRes.json();
       if (blogJson?.data) return { data: blogJson.data, type: 'blog' };
@@ -607,7 +766,7 @@ export async function fetchPageData(slug, preferredType = 'auto') {
 
     // 5. Fallback check results API
     if (preferredType !== 'result') {
-      const resRes = await fetch(`${API_BASE}/results/${slug}`, { next: { revalidate: 60 } });
+      const resRes = await fetch(`${API_BASE}/results/${slug}`, { cache: 'no-store', headers });
       if (resRes.ok) {
         const resJson = await resRes.json();
         if (resJson?.data) return { data: resJson.data, type: 'result' };
@@ -616,7 +775,7 @@ export async function fetchPageData(slug, preferredType = 'auto') {
 
     // 6. Fallback check admit-cards API
     if (preferredType !== 'admit-card') {
-      const acRes = await fetch(`${API_BASE}/admit-cards/${slug}`, { next: { revalidate: 60 } });
+      const acRes = await fetch(`${API_BASE}/admit-cards/${slug}`, { cache: 'no-store', headers });
       if (acRes.ok) {
         const acJson = await acRes.json();
         if (acJson?.data) return { data: acJson.data, type: 'admit-card' };
@@ -625,10 +784,19 @@ export async function fetchPageData(slug, preferredType = 'auto') {
 
     // 7. Fallback check jobs API
     if (preferredType !== 'job') {
-      const jobRes = await fetch(`${API_BASE}/jobs/${slug}`, { next: { revalidate: 60 } });
+      const jobRes = await fetch(`${API_BASE}/jobs/${slug}`, { cache: 'no-store', headers });
       if (jobRes.ok) {
         const jobJson = await jobRes.json();
         if (jobJson?.data) return { data: jobJson.data, type: 'job' };
+      }
+    }
+
+    // 8. Fallback check syllabus API
+    if (preferredType !== 'syllabus') {
+      const sylRes = await fetch(`${API_BASE}/syllabus/${slug}`, { cache: 'no-store', headers });
+      if (sylRes.ok) {
+        const sylJson = await sylRes.json();
+        if (sylJson?.data) return { data: sylJson.data, type: 'syllabus' };
       }
     }
   } catch (err) {
@@ -636,6 +804,15 @@ export async function fetchPageData(slug, preferredType = 'auto') {
   }
 
   return null;
+}
+
+/**
+ * Strip trailing " - Education Masters" / " | Education Masters" suffix from a meta title.
+ */
+export function stripTitleBrandSuffix(rawTitle = '') {
+  return String(rawTitle || '')
+    .replace(/\s*(?:\||-|—|–)\s*Education\s*Masters\s*$/i, '')
+    .trim();
 }
 
 /**
@@ -647,16 +824,16 @@ export function generatePageMetadata({ result, slug, canonicalPath, fallbackTitl
   const isJob = type === 'job';
 
   // 1. Title
-  let title = data?.metadata?.m_title || data?.title || fallbackTitle || '';
-  if (!title.includes('Education Masters')) {
+  let title = stripTitleBrandSuffix(data?.metadata?.m_title || data?.title || fallbackTitle || '');
+  if (!data?.metadata?.m_title) {
     if (isJob) {
-      title = `${title} - Apply Online, Vacancies & Eligibility | ${SITE_NAME}`;
+      title = `${title} - Apply Online, Vacancies & Eligibility`;
     } else if (canonicalPath.includes('/admit-card')) {
-      title = `${title} - Admit Card & Hall Ticket Download | ${SITE_NAME}`;
+      title = `${title} - Admit Card & Hall Ticket Download`;
     } else if (canonicalPath.includes('/result')) {
-      title = `${title} - Results, Merit List & Cut Off | ${SITE_NAME}`;
-    } else {
-      title = `${title} | ${SITE_NAME}`;
+      title = `${title} - Results, Merit List & Cut Off`;
+    } else if (canonicalPath.includes('/syllabus')) {
+      title = `${title} - Exam Pattern, Marking Scheme & Syllabus PDF`;
     }
   }
 
@@ -668,6 +845,8 @@ export function generatePageMetadata({ result, slug, canonicalPath, fallbackTitl
       description = rawText.length > 160 ? rawText.substring(0, 157) + '...' : rawText;
     } else if (isJob) {
       description = `Complete details for ${data?.title || 'Government Job Recruitment'}. Check eligibility criteria, vacancy count, application fees, important exam dates, and official apply links at Education Masters.`;
+    } else if (canonicalPath.includes('/syllabus') || type === 'syllabus') {
+      description = `Download ${data?.title || 'Competitive Exam'} syllabus PDF, check exam pattern, subject-wise marking scheme, selection stages, and preparation guide on Education Masters.`;
     } else {
       description = `Read verified examination updates, notification insights, preparation strategies, and details for ${data?.title || 'Government Exam'} on Education Masters.`;
     }
@@ -705,8 +884,38 @@ export function generatePageMetadata({ result, slug, canonicalPath, fallbackTitl
   const publishedTime = data?.created_at || data?.createdAt || new Date().toISOString();
   const modifiedTime = data?.updated_at || data?.updatedAt || publishedTime;
 
+  // 8. Publish & Review Status (Unapproved / pending / draft posts must strictly be noindex, nofollow)
+  const statusNormalized = String(data?.status || 'publish').toLowerCase().trim();
+  const isPublished = ['publish', 'published', 'active'].includes(statusNormalized);
+
+  const robots = isPublished
+    ? {
+        index: true,
+        follow: true,
+        googleBot: {
+          index: true,
+          follow: true,
+          'max-video-preview': -1,
+          'max-image-preview': 'large',
+          'max-snippet': -1,
+        },
+      }
+    : {
+        index: false,
+        follow: false,
+        nocache: true,
+        googleBot: {
+          index: false,
+          follow: false,
+          noimageindex: true,
+          'max-video-preview': -1,
+          'max-image-preview': 'none',
+          'max-snippet': -1,
+        },
+      };
+
   return {
-    title,
+    title: isPublished ? title : `[PREVIEW] ${title}`,
     description,
     keywords,
     authors: [{ name: authorName, url: SITE_URL }],
@@ -715,17 +924,7 @@ export function generatePageMetadata({ result, slug, canonicalPath, fallbackTitl
     alternates: {
       canonical: canonicalUrl,
     },
-    robots: {
-      index: true,
-      follow: true,
-      googleBot: {
-        index: true,
-        follow: true,
-        'max-video-preview': -1,
-        'max-image-preview': 'large',
-        'max-snippet': -1,
-      },
-    },
+    robots,
     openGraph: {
       title,
       description,
@@ -760,7 +959,7 @@ export function generatePageMetadata({ result, slug, canonicalPath, fallbackTitl
  */
 export function generateMcqJsonLd({ slug, taxInfo, canonicalUrl }) {
   const name = taxInfo?.name || (slug ? slug.replace(/-/g, ' ') : 'General Knowledge');
-  const title = taxInfo?.title || `${name} MCQ Questions with Answers - Education Masters`;
+  const title = stripTitleBrandSuffix(taxInfo?.title) || `${name} MCQ Questions with Answers`;
   const desc = taxInfo?.description || `Practice subject-wise ${name} multiple choice questions (MCQs) with answers and explanations for competitive exams like SSC, UPSC, Railways, and Banking.`;
   const url = canonicalUrl || `${SITE_URL}/mcq-questions/${slug || ''}`;
 

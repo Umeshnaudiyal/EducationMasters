@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { X } from 'lucide-react';
+import { X, BookOpen, Calculator } from 'lucide-react';
 import { useRBAC } from '@/context/RBACContext';
 import {
   AnimatedGauge,
@@ -18,6 +18,7 @@ import {
   AnimatedHistory,
   AnimatedUser,
   AnimatedSettings,
+  AnimatedMegaphone,
   AnimatedChevronLeft,
   AnimatedChevronRight,
 } from '@/components/AnimatedIcons';
@@ -39,69 +40,93 @@ export default function AdminSidebar({
   isCollapsed,
   setIsCollapsed,
   isMobileSidebarOpen = false,
-  setIsMobileSidebarOpen = () => {},
+  setIsMobileSidebarOpen = () => { },
 }) {
   const pathname = usePathname();
   const { hasPermission, userRole: rbacRole } = useRBAC();
   const normalizedRole = (rbacRole || userRole || 'admin').toLowerCase();
 
-  const [openMenus, setOpenMenus] = useState({
-    posts: false,
-    media: false,
-    institutes: true,
-    questionBank: false,
-    mcqs: false,
-    users: false,
-    settings: false,
-  });
+  const getActiveMenuFromPath = (path) => {
+    if (!path) return null;
+    if (
+      path.includes('/edu-admin/institutes') ||
+      path.includes('/edu-admin/institute') ||
+      path.includes('/edu-admin/cities')
+    ) {
+      return 'institutes';
+    }
+    if (
+      path.includes('/edu-admin/blogs') ||
+      path.includes('/edu-admin/blog') ||
+      path.includes('/edu-admin/jobs') ||
+      path.includes('/edu-admin/job') ||
+      path.includes('/edu-admin/admit') ||
+      path.includes('/edu-admin/result') ||
+      path.includes('/edu-admin/syllabus') ||
+      path.includes('/edu-admin/categories') ||
+      path.includes('/edu-admin/tags') ||
+      path.includes('/edu-admin/departments')
+    ) {
+      return 'posts';
+    }
+    if (path.includes('/edu-admin/media')) {
+      return 'media';
+    }
+    if (
+      path.includes('/edu-admin/mock-tests') ||
+      path.includes('/edu-admin/mock-test')
+    ) {
+      return 'mock-tests';
+    }
+    if (
+      path.includes('/edu-admin/question') ||
+      path.includes('/edu-admin/questions')
+    ) {
+      return 'questionBank';
+    }
+    if (path.includes('/edu-admin/exam-pages') || path.includes('/edu-admin/course-pages')) {
+      return 'exam-pages';
+    }
+    if (path.includes('/edu-admin/tools')) {
+      return 'tools';
+    }
+    if (
+      path.includes('/edu-admin/mcq') ||
+      path.includes('/edu-admin/exams') ||
+      path.includes('/edu-admin/states') ||
+      path.includes('/edu-admin/subjects') ||
+      path.includes('/edu-admin/topics') ||
+      path.includes('/edu-admin/topic-groups')
+    ) {
+      return 'mcqs';
+    }
+    if (path.includes('/edu-admin/users') || path.includes('/edu-admin/profile')) {
+      return 'users';
+    }
+    return null;
+  };
+
+  // Keep at most one dropdown open at a time (accordion behavior)
+  const [openMenu, setOpenMenu] = useState(() => getActiveMenuFromPath(pathname));
+  const [prevPathname, setPrevPathname] = useState(pathname);
+
+  // Sync openMenu when route changes during render (avoids cascading render warning from useEffect setState)
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
+    setOpenMenu(getActiveMenuFromPath(pathname));
+  }
 
   // Auto-close mobile drawer on route change
   useEffect(() => {
     setIsMobileSidebarOpen(false);
   }, [pathname, setIsMobileSidebarOpen]);
 
-  // Auto-expand active category based on current pathname
-  useEffect(() => {
-    if (pathname.includes('/edu-admin/institutes') || pathname.includes('/edu-admin/institute')) {
-      setOpenMenus((prev) => ({ ...prev, institutes: true }));
-    } else if (
-      pathname.includes('/edu-admin/blogs') ||
-      pathname.includes('/edu-admin/blog') ||
-      pathname.includes('/edu-admin/jobs') ||
-      pathname.includes('/edu-admin/job') ||
-      pathname.includes('/edu-admin/admit') ||
-      pathname.includes('/edu-admin/result') ||
-      pathname.includes('/edu-admin/categories') ||
-      pathname.includes('/edu-admin/tags') ||
-      pathname.includes('/edu-admin/departments')
-    ) {
-      setOpenMenus((prev) => ({ ...prev, posts: true }));
-    } else if (pathname.includes('/edu-admin/media')) {
-      setOpenMenus((prev) => ({ ...prev, media: true }));
-    } else if (
-      pathname.includes('/edu-admin/question') ||
-      pathname.includes('/edu-admin/questions')
-    ) {
-      setOpenMenus((prev) => ({ ...prev, questionBank: true }));
-    } else if (
-      pathname.includes('/edu-admin/mcq') ||
-      pathname.includes('/edu-admin/exams') ||
-      pathname.includes('/edu-admin/states') ||
-      pathname.includes('/edu-admin/subjects') ||
-      pathname.includes('/edu-admin/topics') ||
-      pathname.includes('/edu-admin/topic-groups')
-    ) {
-      setOpenMenus((prev) => ({ ...prev, mcqs: true }));
-    } else if (pathname.includes('/edu-admin/users') || pathname.includes('/edu-admin/profile')) {
-      setOpenMenus((prev) => ({ ...prev, users: true }));
-    }
-  }, [pathname]);
-
   const toggleSubmenu = (menu) => {
     if (isCollapsed) {
       setIsCollapsed(false);
     }
-    setOpenMenus((prev) => ({ ...prev, [menu]: !prev[menu] }));
+    // Opening a new dropdown closes any currently open dropdown (accordion)
+    setOpenMenu((prev) => (prev === menu ? null : menu));
   };
 
   const menuItems = [
@@ -125,6 +150,7 @@ export default function AdminSidebar({
         { label: 'Add New Job', href: '/edu-admin/job/create', permission: 'create_posts' },
         { label: 'Admit Cards', href: '/edu-admin/admit-cards', permission: 'view_posts' },
         { label: 'Results', href: '/edu-admin/results', permission: 'view_posts' },
+        { label: 'Syllabus', href: '/edu-admin/syllabus', permission: 'view_posts' },
         { label: 'Categories', href: '/edu-admin/categories', permission: 'manage_categories' },
         { label: 'Tags', href: '/edu-admin/tags', permission: 'manage_categories' },
         { label: 'Departments', href: '/edu-admin/departments', permission: 'manage_categories' },
@@ -157,8 +183,14 @@ export default function AdminSidebar({
       subItems: [
         { label: 'All Institutes', href: '/edu-admin/institutes', permission: 'view_institutes' },
         { label: 'Add New', href: '/edu-admin/institutes/create', permission: 'create_institutes' },
+        { label: 'Leads (CRM)', href: '/edu-admin/institutes/leads', permission: 'view_institutes' },
+        { label: 'Institute Categories', href: '/edu-admin/institutes/categories', permission: 'edit_institutes' },
         { label: 'Courses', href: '/edu-admin/institutes/courses', permission: 'edit_institutes' },
+        { label: 'Course Location Pages', href: '/edu-admin/institutes/courses/pages', permission: 'edit_institutes' },
         { label: 'Facilities', href: '/edu-admin/institutes/facilities', permission: 'edit_institutes' },
+        { label: 'Cities', href: '/edu-admin/cities', permission: 'edit_institutes' },
+        { label: 'Reviews', href: '/edu-admin/institutes/reviews', permission: 'view_institutes' },
+        { label: 'Pricing & Plans', href: '/edu-admin/institutes/plans', permission: 'view_institutes' },
       ],
     },
     {
@@ -170,6 +202,7 @@ export default function AdminSidebar({
       subItems: [
         { label: 'All Mock Test Series', href: '/edu-admin/mock-tests', permission: 'view_mcqs' },
         { label: 'Create Series', href: '/edu-admin/mock-tests/create', permission: 'create_mcqs' },
+        { label: 'Question Bank', href: '/edu-admin/mock-tests/questions', permission: 'view_mcqs' },
         { label: 'Pricing & Passes', href: '/edu-admin/mock-tests/plans', permission: 'view_mcqs' },
       ],
     },
@@ -186,6 +219,28 @@ export default function AdminSidebar({
       ],
     },
     {
+      id: 'exam-pages',
+      label: 'Exam Pages',
+      icon: BookOpen,
+      hasSubmenu: true,
+      permission: 'manage_categories',
+      subItems: [
+        { label: 'All Exam Hubs', href: '/edu-admin/exam-pages', permission: 'manage_categories' },
+        { label: 'Create Exam Hub', href: '/edu-admin/exam-pages/create', permission: 'manage_categories' },
+      ],
+    },
+    {
+      id: 'tools',
+      label: 'Tools & Calculators',
+      icon: Calculator,
+      hasSubmenu: true,
+      permission: 'manage_categories',
+      subItems: [
+        { label: 'Tools Master', href: '/edu-admin/tools', permission: 'manage_categories' },
+        { label: 'Add Calculator', href: '/edu-admin/tools/create', permission: 'manage_categories' },
+      ],
+    },
+    {
       id: 'mcqs',
       label: "MCQ's Taxonomy",
       icon: AnimatedCheckSquare,
@@ -193,9 +248,11 @@ export default function AdminSidebar({
       permission: 'manage_categories',
       subItems: [
         { label: 'Exams', href: '/edu-admin/exams', permission: 'manage_categories' },
+        { label: 'MCQ Pages & SEO', href: '/edu-admin/mcq-pages-seo', permission: 'manage_categories' },
         { label: 'States', href: '/edu-admin/states', permission: 'manage_categories' },
         { label: 'Add New State', href: '/edu-admin/states/create', permission: 'manage_categories' },
         { label: 'Subjects', href: '/edu-admin/subjects', permission: 'manage_categories' },
+        { label: 'Classes', href: '/edu-admin/classes', permission: 'manage_categories' },
         { label: 'Topics', href: '/edu-admin/topics', permission: 'manage_categories' },
         { label: 'Topic Groups', href: '/edu-admin/topic-groups', permission: 'manage_categories' },
       ],
@@ -208,6 +265,7 @@ export default function AdminSidebar({
       permission: 'view_users',
       subItems: [
         { label: 'All Users', href: '/edu-admin/users', permission: 'view_users' },
+        { label: 'Registered Users', href: '/edu-admin/users/registered', permission: 'view_users' },
         { label: 'Add New', href: '/edu-admin/users/create', permission: 'create_users' },
         { label: 'Session Logs', href: '/edu-admin/users/logs', permission: 'view_users' },
         { label: 'Profile', href: '/edu-admin/profile', permission: 'view_users' },
@@ -240,6 +298,13 @@ export default function AdminSidebar({
       label: 'WhatsApp',
       icon: WhatsAppIcon,
       href: '/edu-admin/whatsapp',
+      permission: 'manage_settings',
+    },
+    {
+      id: 'ads',
+      label: 'Ad Management',
+      icon: AnimatedMegaphone,
+      href: '/edu-admin/ads',
       permission: 'manage_settings',
     },
     {
@@ -283,7 +348,7 @@ export default function AdminSidebar({
       }
 
       const IconComponent = item.icon;
-      const isMenuOpen = openMenus[item.id];
+      const isMenuOpen = openMenu === item.id;
       const isDirectActive =
         item.href === pathname ||
         (item.href && item.href !== '/edu-admin' && pathname.startsWith(item.href));
@@ -305,18 +370,16 @@ export default function AdminSidebar({
               type="button"
               onClick={() => toggleSubmenu(item.id)}
               title={!isMobileView && isCollapsed ? item.label : undefined}
-              className={`relative w-full flex items-center justify-between px-3.5 py-2.5 text-[13px] font-medium transition-all duration-200 cursor-pointer ${
-                isActive
+              className={`relative w-full flex items-center justify-between px-3.5 py-2.5 text-[13px] font-medium transition-all duration-200 cursor-pointer ${isActive
                   ? 'bg-[#2271b1] text-white shadow-xs'
                   : 'text-[#c3c4c7] hover:bg-[#2c3338] hover:text-[#72aee6]'
-              }`}
+                }`}
             >
               <div className="flex items-center gap-3 min-w-0">
                 <IconComponent
                   size={17}
-                  className={`shrink-0 transition-colors ${
-                    isActive ? 'text-white' : 'text-[#a7aaad] group-hover:text-[#72aee6]'
-                  }`}
+                  className={`shrink-0 transition-colors ${isActive ? 'text-white' : 'text-[#a7aaad] group-hover:text-[#72aee6]'
+                    }`}
                 />
                 {(isMobileView || !isCollapsed) && (
                   <span className="truncate text-left leading-tight">{item.label}</span>
@@ -335,7 +398,10 @@ export default function AdminSidebar({
                 {visibleSubItems.map((sub, subIdx) => {
                   const isSubActive =
                     pathname === sub.href ||
-                    (pathname.startsWith(sub.href) && sub.href !== '/edu-admin/institutes');
+                    (pathname.startsWith(sub.href) &&
+                      sub.href !== '/edu-admin/institutes' &&
+                      sub.href !== '/edu-admin/exam-pages' &&
+                      sub.href !== '/edu-admin/tools');
 
                   return (
                     <Link
@@ -344,11 +410,10 @@ export default function AdminSidebar({
                       onClick={() => {
                         if (isMobileView) setIsMobileSidebarOpen(false);
                       }}
-                      className={`block py-2 px-5 text-[12px] font-medium transition-colors truncate ${
-                        isSubActive
+                      className={`block py-2 px-5 text-[12px] font-medium transition-colors truncate ${isSubActive
                           ? 'text-white font-bold bg-[#2271b1]/35 border-l-2 border-[#2271b1]'
                           : 'text-[#c3c4c7] hover:text-[#72aee6] hover:bg-[#1d2327]/60'
-                      }`}
+                        }`}
                     >
                       {sub.label}
                     </Link>
@@ -368,17 +433,15 @@ export default function AdminSidebar({
             if (isMobileView) setIsMobileSidebarOpen(false);
           }}
           title={!isMobileView && isCollapsed ? item.label : undefined}
-          className={`group flex items-center gap-3 px-3.5 py-2.5 text-[13px] font-medium transition-all duration-200 ${
-            isActive
+          className={`group flex items-center gap-3 px-3.5 py-2.5 text-[13px] font-medium transition-all duration-200 ${isActive
               ? 'bg-[#2271b1] text-white shadow-xs'
               : 'text-[#c3c4c7] hover:bg-[#2c3338] hover:text-[#72aee6]'
-          }`}
+            }`}
         >
           <IconComponent
             size={17}
-            className={`shrink-0 transition-colors ${
-              isActive ? 'text-white' : 'text-[#a7aaad] group-hover:text-[#72aee6]'
-            }`}
+            className={`shrink-0 transition-colors ${isActive ? 'text-white' : 'text-[#a7aaad] group-hover:text-[#72aee6]'
+              }`}
           />
           {(isMobileView || !isCollapsed) && <span className="truncate leading-tight">{item.label}</span>}
         </Link>
@@ -433,9 +496,8 @@ export default function AdminSidebar({
 
       {/* 2. Standard Fixed Desktop Sidebar (>= 768px) with Center-side Animated Collapse Button */}
       <aside
-        className={`hidden md:flex flex-col bg-[#1d2327] text-[#c3c4c7] select-none transition-all duration-300 ease-in-out shrink-0 sticky top-11 h-[calc(100vh-44px)] self-start z-40 ${
-          isCollapsed ? 'w-14' : 'w-[188px]'
-        }`}
+        className={`hidden md:flex flex-col bg-[#1d2327] text-[#c3c4c7] select-none transition-all duration-300 ease-in-out shrink-0 sticky top-11 h-[calc(100vh-44px)] self-start z-40 ${isCollapsed ? 'w-14' : 'w-[188px]'
+          }`}
       >
         {/* CENTER-SIDE FLOATING COLLAPSE BUTTON WITH ANIMATION & HOVER EFFECT */}
         <button

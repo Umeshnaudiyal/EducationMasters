@@ -36,6 +36,34 @@ const topicSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    study_class: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'StudyClass',
+    },
+    study_classes: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'StudyClass',
+      },
+    ],
+    study_class_name: {
+      type: String,
+      default: '',
+    },
+    order: {
+      type: Number,
+      default: 0,
+    },
+    is_locked: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    topic_plan: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'TopicPlan',
+      default: null,
+    },
     image: {
       type: String,
       trim: true,

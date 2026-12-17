@@ -19,7 +19,6 @@ import {
   Users,
   Layers,
   Sparkles,
-  Check,
   ChevronDown,
   ShieldCheck,
   Phone,
@@ -82,12 +81,11 @@ export default function SingleSeriesClient({ series, allSeries = [] }) {
     (session?.user?.subscription?.isActive &&
       session?.user?.subscription?.plan &&
       session?.user?.subscription?.plan !== 'free') ||
-      userHasActivePass
+    userHasActivePass
   );
 
   const tests = series.tests || [];
   const freeTests = tests.filter((t) => !t.is_paid || t.is_free);
-  const plans = Array.isArray(series.plans) && series.plans.length > 0 ? series.plans : [];
   const emblemSrc = getSeriesEmblem(series);
 
   // Check real-time pass status for user
@@ -240,7 +238,7 @@ export default function SingleSeriesClient({ series, allSeries = [] }) {
           title: series.title,
           text: customText || `Practice ${series.title} online on Education Masters`,
           url: window.location.href,
-        }).catch(() => {});
+        }).catch(() => { });
       } else {
         navigator.clipboard.writeText(window.location.href);
         setIsCopied(true);
@@ -265,7 +263,7 @@ export default function SingleSeriesClient({ series, allSeries = [] }) {
     } else if (tests.length > 0) {
       router.push(`/mock-test/${series.slug}/${tests[0].slug}`);
     } else {
-      const el = document.getElementById('plans-section');
+      const el = document.getElementById('tests-list-section');
       if (el) el.scrollIntoView({ behavior: 'smooth' });
     }
   };
@@ -274,13 +272,13 @@ export default function SingleSeriesClient({ series, allSeries = [] }) {
   const displayHighlights = Array.isArray(series.highlights) && series.highlights.length > 0
     ? series.highlights
     : [
-        '5 Exam Day Special Full Tests',
-        '20 Most Saved Qs Subject Tests',
-        '6 Live All-India Tests',
-        '60 Days Smart Study Plan',
-        'New Exam Pattern & Detailed Solutions',
-        'Real-Time Percentile & Performance Analytics',
-      ];
+      '5 Exam Day Special Full Tests',
+      '20 Most Saved Qs Subject Tests',
+      '6 Live All-India Tests',
+      '60 Days Smart Study Plan',
+      'New Exam Pattern & Detailed Solutions',
+      'Real-Time Percentile & Performance Analytics',
+    ];
 
   return (
     <div className="min-h-screen bg-[#f8fafc] flex flex-col font-sans text-slate-800">
@@ -462,26 +460,6 @@ export default function SingleSeriesClient({ series, allSeries = [] }) {
         </section>
 
         {/* ========================================================================= */}
-        {/* TOP DESCRIPTION (FROM JODIT EDITOR) */}
-        {/* ========================================================================= */}
-        {series.top_description ? (
-          <div className="max-w-[1180px] mx-auto px-4 sm:px-6 pt-6">
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs">
-              <div className="flex items-center gap-2 pb-3 mb-3 border-b border-slate-100">
-                <Sparkles size={16} className="text-[#00c5d2]" />
-                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
-                  About {series.title} Test Series
-                </h3>
-              </div>
-              <div
-                className="prose prose-slate max-w-none text-xs sm:text-sm text-slate-700 leading-relaxed font-normal"
-                dangerouslySetInnerHTML={{ __html: cleanHtmlContent(series.top_description) }}
-              />
-            </div>
-          </div>
-        ) : null}
-
-        {/* ========================================================================= */}
         {/* 2. MAIN 2-COLUMN BODY SECTION */}
         {/* ========================================================================= */}
         <div id="tests-list-section" className="max-w-[1180px] mx-auto px-4 sm:px-6 pt-8">
@@ -499,33 +477,30 @@ export default function SingleSeriesClient({ series, allSeries = [] }) {
               <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
                 <button
                   onClick={() => setActiveMainTab('mock-tests')}
-                  className={`px-5 py-1.5 rounded-full text-xs sm:text-sm font-semibold transition cursor-pointer ${
-                    activeMainTab === 'mock-tests'
+                  className={`px-5 py-1.5 rounded-full text-xs sm:text-sm font-semibold transition cursor-pointer ${activeMainTab === 'mock-tests'
                       ? 'bg-[#00c5d2] text-white shadow-2xs'
                       : 'bg-white border border-slate-300 text-slate-700 hover:border-slate-400'
-                  }`}
+                    }`}
                 >
                   Mock Tests
                 </button>
 
                 <button
                   onClick={() => setActiveMainTab('pyps')}
-                  className={`px-5 py-1.5 rounded-full text-xs sm:text-sm font-semibold transition cursor-pointer ${
-                    activeMainTab === 'pyps'
+                  className={`px-5 py-1.5 rounded-full text-xs sm:text-sm font-semibold transition cursor-pointer ${activeMainTab === 'pyps'
                       ? 'bg-[#00c5d2] text-white shadow-2xs'
                       : 'bg-white border border-slate-300 text-slate-700 hover:border-slate-400'
-                  }`}
+                    }`}
                 >
                   PYPs
                 </button>
 
                 <button
                   onClick={() => setActiveMainTab('leaderboard')}
-                  className={`px-5 py-1.5 rounded-full text-xs sm:text-sm font-semibold transition cursor-pointer flex items-center gap-1.5 ${
-                    activeMainTab === 'leaderboard'
+                  className={`px-5 py-1.5 rounded-full text-xs sm:text-sm font-semibold transition cursor-pointer flex items-center gap-1.5 ${activeMainTab === 'leaderboard'
                       ? 'bg-amber-500 text-slate-950 font-bold shadow-2xs'
                       : 'bg-white border border-slate-300 text-slate-700 hover:border-slate-400'
-                  }`}
+                    }`}
                 >
                   <Trophy size={14} className={activeMainTab === 'leaderboard' ? 'fill-slate-950' : 'text-amber-500'} />
                   <span>Leaderboard</span>
@@ -557,11 +532,10 @@ export default function SingleSeriesClient({ series, allSeries = [] }) {
                           <button
                             key={tab.id}
                             onClick={() => setSelectedSubTab(tab.id)}
-                            className={`py-3 text-xs sm:text-sm whitespace-nowrap font-medium transition-all relative cursor-pointer ${
-                              isActive
+                            className={`py-3 text-xs sm:text-sm whitespace-nowrap font-medium transition-all relative cursor-pointer ${isActive
                                 ? 'text-[#00a8cc] font-bold border-b-2 border-[#00c5d2]'
                                 : 'text-slate-600 hover:text-slate-900 border-b-2 border-transparent'
-                            }`}
+                              }`}
                           >
                             {tab.name}
                           </button>
@@ -591,13 +565,12 @@ export default function SingleSeriesClient({ series, allSeries = [] }) {
                         return (
                           <div
                             key={test._id || test.slug || index}
-                            className={`bg-white rounded-xl border p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-all space-y-3 ${
-                              isAttempted
+                            className={`bg-white rounded-xl border p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-all space-y-3 ${isAttempted
                                 ? 'border-emerald-300/80 bg-gradient-to-r from-white via-white to-emerald-50/20'
                                 : isUnlocked && !isFree
-                                ? 'border-blue-200/90 hover:border-blue-300 bg-gradient-to-r from-white via-white to-blue-50/10'
-                                : 'border-slate-200/90 hover:border-slate-300'
-                            }`}
+                                  ? 'border-blue-200/90 hover:border-blue-300 bg-gradient-to-r from-white via-white to-blue-50/10'
+                                  : 'border-slate-200/90 hover:border-slate-300'
+                              }`}
                           >
                             {/* Card Top: Free Badge, Attempted Status, Title & Trending Count */}
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -758,8 +731,8 @@ export default function SingleSeriesClient({ series, allSeries = [] }) {
                                   {test.medium === 'Hindi'
                                     ? '🇮🇳 Hindi Medium'
                                     : test.medium === 'English'
-                                    ? '🇬🇧 English Medium'
-                                    : '🇮🇳 Hindi & 🇬🇧 English'}
+                                      ? '🇬🇧 English Medium'
+                                      : '🇮🇳 Hindi & 🇬🇧 English'}
                                 </span>
                               </div>
 
@@ -878,133 +851,66 @@ export default function SingleSeriesClient({ series, allSeries = [] }) {
         </div>
 
         {/* ========================================================================= */}
-        {/* BOTTOM DESCRIPTION, SYLLABUS BREAKDOWN & FAQS (FROM JODIT EDITOR) */}
+        {/* UNIFIED MOCK TEST GUIDE & SYLLABUS BREAKDOWN (SINGLE CARD WITH LINE PARTITION) */}
         {/* ========================================================================= */}
-        {series.bottom_description ? (
+        {(series.top_description || series.bottom_description) ? (
           <div className="max-w-[1180px] mx-auto px-4 sm:px-6 pt-10">
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-6 sm:p-8 shadow-2xs space-y-4">
-              <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
-                <BookOpen size={18} className="text-[#00c5d2]" />
-                <h3 className="text-base font-bold text-slate-900 tracking-tight">
-                  {series.title} - Syllabus Breakdown, Exam Pattern &amp; Guidelines
-                </h3>
-              </div>
-              <div
-                className="prose prose-slate max-w-none text-xs sm:text-sm text-slate-700 leading-relaxed font-normal"
-                dangerouslySetInnerHTML={{ __html: cleanHtmlContent(series.bottom_description) }}
-              />
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+
+              {/* 1. Overview & About Section */}
+              {series.top_description ? (
+                <div className="p-6 sm:p-8 space-y-4">
+                  <div className="flex items-center gap-2.5 pb-3.5 border-b border-slate-100">
+                    <div className="w-8 h-8 rounded-lg bg-teal-50 border border-teal-200/60 flex items-center justify-center text-[#00c5d2] shrink-0">
+                      <Sparkles size={16} />
+                    </div>
+                    <div>
+                      <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+                        About {series.title}
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Overview, examination pattern &amp; preparation strategy
+                      </p>
+                    </div>
+                  </div>
+                  <div
+                    className="mock-test-html-content"
+                    dangerouslySetInnerHTML={{ __html: cleanHtmlContent(series.top_description) }}
+                  />
+                </div>
+              ) : null}
+
+              {/* Professional Line Partition between Top & Bottom Content */}
+              {series.top_description && series.bottom_description ? (
+                <div className="border-t border-slate-200" />
+              ) : null}
+
+              {/* 2. Syllabus Breakdown, Exam Pattern & Guidelines Section */}
+              {series.bottom_description ? (
+                <div className="p-6 sm:p-8 space-y-4">
+                  <div className="flex items-center gap-2.5 pb-3.5 border-b border-slate-100">
+                    <div className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200/60 flex items-center justify-center text-sky-600 shrink-0">
+                      <BookOpen size={16} />
+                    </div>
+                    <div>
+                      <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+                        {series.title} - Syllabus Breakdown, Exam Pattern &amp; Guidelines
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Subject-wise syllabus topics, marking scheme &amp; detailed structure
+                      </p>
+                    </div>
+                  </div>
+                  <div
+                    className="mock-test-html-content"
+                    dangerouslySetInnerHTML={{ __html: cleanHtmlContent(series.bottom_description) }}
+                  />
+                </div>
+              ) : null}
+
             </div>
           </div>
         ) : null}
-
-        {/* ========================================================================= */}
-        {/* 3. SUBSCRIPTION PLANS SECTION (IF ATTACHED) */}
-        {/* ========================================================================= */}
-        {plans.length > 0 && (
-          <section id="plans-section" className="max-w-[1180px] mx-auto px-4 sm:px-6 pt-16 space-y-6 scroll-mt-6">
-            <div className="text-center space-y-2 max-w-2xl mx-auto">
-              <span className="px-3 py-1 bg-amber-50 text-amber-800 text-[11px] font-extrabold rounded-full uppercase tracking-wider border border-amber-200">
-                Unlock Complete Series
-              </span>
-              <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-                Choose Your Subscription Plan
-              </h3>
-              <p className="text-xs text-slate-500">
-                Get unlimited access to all full-length tests, sectional papers and rank analysis.
-              </p>
-            </div>
-
-            {isAdmin && (
-              <div className="p-4 bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white rounded-2xl border border-blue-700/60 shadow-md flex items-center justify-between gap-3 text-xs">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center shrink-0">
-                    <ShieldCheck size={20} className="text-cyan-300" />
-                  </div>
-                  <div>
-                    <h4 className="font-extrabold text-sm text-white flex items-center gap-2">
-                      <span>Administrator All-Access Enabled</span>
-                      <span className="px-2 py-0.2 bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 rounded-full text-[10px] uppercase font-black">Active</span>
-                    </h4>
-                    <p className="text-slate-300 text-xs mt-0.5">As an administrator, all mock tests, papers, and solutions are fully unlocked for you without purchasing a pass.</p>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {plans.map((plan, idx) => {
-                const isPopular = plan.is_popular;
-                const isFree = plan.is_free || Number(plan.price) === 0;
-
-                return (
-                  <div
-                    key={idx}
-                    className={`bg-white rounded-2xl border-2 p-6 flex flex-col justify-between relative shadow-2xs hover:shadow-md transition-all ${
-                      isPopular
-                        ? 'border-amber-400 ring-2 ring-amber-400/20'
-                        : isFree
-                        ? 'border-emerald-400'
-                        : 'border-slate-200'
-                    }`}
-                  >
-                    {plan.badge && (
-                      <span className="absolute -top-3 right-6 px-3 py-0.5 bg-amber-500 text-white text-[10px] font-black rounded-full uppercase tracking-wider shadow-xs">
-                        {plan.badge}
-                      </span>
-                    )}
-
-                    <div className="space-y-3">
-                      <span className="inline-block px-2.5 py-0.5 bg-slate-100 text-slate-800 text-[11px] font-bold rounded">
-                        {plan.name}
-                      </span>
-
-                      <div className="flex items-baseline gap-1">
-                        <span className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-                          {isFree ? 'FREE' : `₹${plan.price}`}
-                        </span>
-                        <span className="text-xs text-slate-500 font-medium">
-                          / {plan.validity || '1 Year'}
-                        </span>
-                      </div>
-
-                      {plan.tagline && (
-                        <p className="text-xs text-slate-500 font-normal">
-                          {plan.tagline}
-                        </p>
-                      )}
-
-                      <div className="space-y-2 pt-3 border-t border-slate-100 text-xs text-slate-700">
-                        {(plan.features || []).map((f, fIdx) => (
-                          <div key={fIdx} className="flex items-start gap-2">
-                            <Check size={13} className="text-emerald-500 shrink-0 mt-0.5" />
-                            <span>{f}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="pt-5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isAdmin) return;
-                          handleOpenUnlockPass(null);
-                        }}
-                        className={`w-full py-2.5 font-bold text-xs rounded-xl shadow-xs transition cursor-pointer ${
-                          isAdmin
-                            ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-default'
-                            : 'bg-slate-900 hover:bg-[#00c5d2] text-white'
-                        }`}
-                      >
-                        {isAdmin ? 'Admin All-Access Active' : (plan.button_text || (isFree ? 'Select Free Plan' : `Select ₹${plan.price} Plan`))}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
 
       </main>
 

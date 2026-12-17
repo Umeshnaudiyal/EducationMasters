@@ -68,31 +68,43 @@ export default function AdminLayout({ children }) {
       localStorage.setItem('token', session.user.accessToken);
     }
 
-    const checkSessionExpiry = () => {
+    const checkSessionExpiry = async () => {
       const now = new Date();
       const nowTime = now.getTime();
-      const year = now.getFullYear();
-      const month = String(now.getMonth() + 1).padStart(2, '0');
-      const day = String(now.getDate()).padStart(2, '0');
-      const todayStr = `${year}-${month}-${day}`;
+      let todayStr = '';
+      try {
+        todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+      } catch {
+        const year = now.getFullYear();
+        const month = String(now.getMonth() + 1).padStart(2, '0');
+        const day = String(now.getDate()).padStart(2, '0');
+        todayStr = `${year}-${month}-${day}`;
+      }
 
-      // 1. Check if session_date is from a previous calendar day
-      if (session.user.session_date && session.user.session_date !== todayStr) {
+      // 0. Grace period: If user logged in within the last 2 hours, do NOT expire session
+      const loginTime = session.user.login_time;
+      const loginTimeMs = loginTime ? new Date(loginTime).getTime() : 0;
+      const isRecentlyLoggedIn = loginTimeMs > 0 && (nowTime - loginTimeMs) < (2 * 60 * 60 * 1000);
+
+      const safeSignOut = async () => {
         if (typeof window !== 'undefined') {
           localStorage.removeItem('token');
+          await signOut({ redirect: false });
+          window.location.href = '/edu-login?expired=1';
         }
-        signOut({ callbackUrl: '/edu-login?expired=1' });
+      };
+
+      // 1. Check if session_date is from a previous calendar day (IST)
+      if (session.user.session_date && session.user.session_date !== todayStr && !isRecentlyLoggedIn) {
+        await safeSignOut();
         return;
       }
 
       // 2. Check if session expires_at is reached or in the past
-      if (session.user.expires_at) {
+      if (session.user.expires_at && !isRecentlyLoggedIn) {
         const expiresAtTime = new Date(session.user.expires_at).getTime();
         if (nowTime >= expiresAtTime) {
-          if (typeof window !== 'undefined') {
-            localStorage.removeItem('token');
-          }
-          signOut({ callbackUrl: '/edu-login?expired=1' });
+          await safeSignOut();
           return;
         }
       }
@@ -102,11 +114,8 @@ export default function AdminLayout({ children }) {
       midnight.setHours(24, 0, 0, 0);
       const remainingMs = midnight.getTime() - nowTime;
 
-      if (remainingMs <= 1000) {
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem('token');
-        }
-        signOut({ callbackUrl: '/edu-login?expired=1' });
+      if (remainingMs <= 1000 && !isRecentlyLoggedIn) {
+        await safeSignOut();
       }
     };
 
@@ -131,23 +140,34 @@ export default function AdminLayout({ children }) {
   }, [session]);
 
 
-  // If session is loading
-  if (status === 'loading') {
-    return (
-      <div className="min-h-screen w-full bg-[#f0f0f1] flex items-center justify-center">
-        <AdminLoader text="Loading Education Masters Admin Portal..." subtext="Authenticating and preparing dashboard" />
-      </div>
-    );
-  }
-
-  // If user is not authenticated, redirect immediately to login
-  if (status === 'unauthenticated' || !session?.user) {
-    if (typeof window !== 'undefined') {
-      window.location.href = '/edu-login';
+  // Handle unauthenticated redirect safely in effect
+  React.useEffect(() => {
+    if (status === 'unauthenticated' || (!session?.user && status !== 'loading')) {
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem('token');
+        localStorage.removeItem('accessToken');
+        const isLoggingOut =
+          sessionStorage.getItem('isLoggingOut') ||
+          document.cookie.includes('isLoggingOut=1');
+        if (isLoggingOut) {
+          sessionStorage.removeItem('isLoggingOut');
+          document.cookie = 'isLoggingOut=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+          window.location.replace('/');
+        } else {
+          window.location.replace('/edu-login');
+        }
+      }
     }
+  }, [status, session]);
+
+  // If session is loading or user is not authenticated yet
+  if (status === 'loading' || status === 'unauthenticated' || !session?.user) {
     return (
       <div className="min-h-screen w-full bg-[#f0f0f1] flex items-center justify-center">
-        <AdminLoader text="Redirecting to Login..." subtext="Authentication required to access Education Masters Admin Portal" />
+        <AdminLoader
+          text={status === 'loading' ? 'Loading Education Masters Admin Portal...' : 'Redirecting...'}
+          subtext={status === 'loading' ? 'Authenticating and preparing dashboard' : 'Authentication check'}
+        />
       </div>
     );
   }
@@ -187,7 +207,24 @@ export default function AdminLayout({ children }) {
             </Link>
 
             <button
-              onClick={() => signOut({ callbackUrl: '/edu-login' })}
+              onClick={async () => {
+                if (typeof window !== 'undefined') {
+                  document.cookie = 'isLoggingOut=1; path=/; max-age=15; SameSite=Lax';
+                  document.cookie = 'next-auth.callback-url=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+                  document.cookie = '__Secure-next-auth.callback-url=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+                  sessionStorage.setItem('isLoggingOut', '1');
+                  localStorage.removeItem('token');
+                  localStorage.removeItem('accessToken');
+                }
+                try {
+                  await signOut({ redirect: false });
+                } catch (err) {
+                  console.error('Sign out error:', err);
+                }
+                if (typeof window !== 'undefined') {
+                  window.location.replace('/');
+                }
+              }}
               className="w-full py-2.5 px-4 bg-[#f0f0f1] hover:bg-[#dcdcde] text-slate-700 text-xs font-semibold rounded-lg border border-slate-300 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <LogOut size={14} />

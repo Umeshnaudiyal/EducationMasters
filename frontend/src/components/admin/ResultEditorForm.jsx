@@ -22,6 +22,7 @@ import JoditEditorWrapper from '@/components/admin/JoditEditorWrapper';
 import MediaLibraryModal from '@/components/admin/MediaLibraryModal';
 import AdminLoader from '@/components/admin/AdminLoader';
 import SearchableSelectPanel from '@/components/admin/SearchableSelectPanel';
+import FaqBuilder from '@/components/admin/FaqBuilder';
 import { getAuthToken } from '@/utils/auth';
 import { toast } from '@/context/ToastContext';
 import { BACKEND_URL } from '@/utils/api';
@@ -40,7 +41,7 @@ const RESULT_STATUS_OPTIONS = [
 
 export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
   const router = useRouter();
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
 
   // Input References for Smooth Scrolling on Validation Errors
   const titleRef = useRef(null);
@@ -174,14 +175,7 @@ export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
   const [title, setTitle] = useState('');
   const [slug, setSlug] = useState('');
   const [isCustomSlug, setIsCustomSlug] = useState(Boolean(slugOrId));
-  const [status, setStatus] = useState('publish');
-
-  // Sync default status for author
-  useEffect(() => {
-    if (isAuthor && status === 'publish') {
-      setStatus('pending');
-    }
-  }, [isAuthor, status]);
+  const [status, setStatus] = useState(isAuthor ? 'pending' : 'publish');
 
   // Result Specific Form Fields
   const [postName, setPostName] = useState('');
@@ -194,11 +188,11 @@ export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
   const [siteUrl, setSiteUrl] = useState('');
   const [jobUrl, setJobUrl] = useState('');
 
-  // Rich Text Editors
+  // Rich Text Editors & FAQs
   const [description, setDescription] = useState('');
   const [downloadInstructions, setDownloadInstructions] = useState('');
   const [importantInstructions, setImportantInstructions] = useState('');
-  const [faqContent, setFaqContent] = useState('');
+  const [faqs, setFaqs] = useState([]);
 
   // Right Sidebar State
   const [featuredMedia, setFeaturedMedia] = useState(null);
@@ -264,7 +258,7 @@ export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
       })
       .catch((err) => console.error('Failed to load countries:', err));
 
-    fetch(`${BACKEND_URL}/apis/v1/states`)
+    fetch(`${BACKEND_URL}/apis/v1/states?all=true`)
       .then((res) => res.json())
       .then((data) => {
         if (data.success && Array.isArray(data.data)) {
@@ -277,11 +271,17 @@ export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
   // Fetch Result Post if Editing
   useEffect(() => {
     if (slugOrId) {
+      if (sessionStatus === 'loading') return;
       const fetchResultData = async () => {
         try {
           setFetchingResult(true);
+          const token = getAuthToken(session);
+          const headers = {
+            'x-bypass-cache': '1',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          };
           const endpoint = `${BACKEND_URL}/apis/v1/results/${slugOrId}`;
-          const res = await fetch(endpoint);
+          const res = await fetch(endpoint, { headers, cache: 'no-store' });
           const data = await res.json();
           if (data.success && data.data) {
             const r = data.data;
@@ -293,7 +293,7 @@ export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
               r.status === 'publish' || r.status === 'published' || r.status === 'active'
                 ? 'publish'
                 : r.status || 'draft';
-            setStatus(isAuthor && loadedStatus === 'publish' ? 'pending' : loadedStatus);
+            setStatus(loadedStatus);
 
             // Form Fields
             setPostName(r.post || r.title || '');
@@ -320,7 +320,23 @@ export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
             setDescription(r.description || '');
             setDownloadInstructions(r.inst_down || '');
             setImportantInstructions(r.inst_impl || '');
-            setFaqContent(r.faq_content || r.faqs || '');
+            
+            // Populate FAQs (array or legacy HTML fallback)
+            if (r.faqs && Array.isArray(r.faqs) && r.faqs.length > 0) {
+              setFaqs(r.faqs);
+            } else if (r.faq_content && typeof r.faq_content === 'string') {
+              const parsed = [];
+              const regex = /<(?:h[3-6]|strong|b)[^>]*>([\s\S]*?)<\/(?:h[3-6]|strong|b)>\s*<(?:p|div)[^>]*>([\s\S]*?)<\/(?:p|div)>/gi;
+              let match;
+              while ((match = regex.exec(r.faq_content)) !== null) {
+                const q = match[1].replace(/<[^>]*>/g, '').trim();
+                const a = match[2].replace(/<[^>]*>/g, '').trim();
+                if (q && a) parsed.push({ question: q, answer: a });
+              }
+              setFaqs(parsed);
+            } else {
+              setFaqs([]);
+            }
 
             // SEO Metadata
             setMetaTitle(r.metadata?.m_title || r.title || '');
@@ -359,7 +375,7 @@ export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
     } else {
       setFetchingResult(false);
     }
-  }, [slugOrId]);
+  }, [slugOrId, session, sessionStatus]);
 
   // Handle Media Selection
   const handleMediaSelected = (mediaItem) => {
@@ -373,10 +389,14 @@ export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
       return;
     }
 
-    // Coerce status for authors
+    // For authors: if editing an existing published post, preserve 'publish'; otherwise new/draft posts submit as 'pending'
     let finalStatus = submitStatus;
     if (isAuthor && (finalStatus === 'publish' || finalStatus === 'published' || finalStatus === 'active')) {
-      finalStatus = 'pending';
+      if (status === 'publish' && (actualId || slugOrId || isEdit)) {
+        finalStatus = 'publish';
+      } else {
+        finalStatus = 'pending';
+      }
     }
 
     setIsSubmitting(true);
@@ -404,7 +424,8 @@ export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
         description,
         inst_down: downloadInstructions,
         inst_impl: importantInstructions,
-        faq_content: faqContent,
+        faqs: faqs.filter((f) => f.question?.trim() || f.answer?.trim()),
+        faq_content: '',
         featured_media: featuredMedia?._id || undefined,
         department: cleanDept || null,
         country: (!selectedCountry || selectedCountry === '— Please Choose —' || selectedCountry === '-- Please Choose --') ? 'India' : selectedCountry,
@@ -843,20 +864,8 @@ export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
               </div>
             </div>
 
-            {/* 3. Full-Width FAQ Section Rich Text Editor */}
-            <div className="bg-white border border-slate-300 rounded shadow-2xs overflow-hidden">
-              <div className="bg-[#f6f7f7] border-b border-slate-300 px-3.5 py-2">
-                <h3 className="text-xs font-bold text-slate-800">FAQ Section</h3>
-              </div>
-              <div className="p-0.5 bg-white">
-                <JoditEditorWrapper
-                  value={faqContent}
-                  onChange={(newVal) => setFaqContent(newVal)}
-                  height={220}
-                  placeholder="Enter Frequently Asked Questions and answers about this result..."
-                />
-              </div>
-            </div>
+            {/* 3. Structured FAQ Builder (Questions & Answers) */}
+            <FaqBuilder faqs={faqs} onChange={setFaqs} />
           </div>
 
           {/* Right Column / Sidebar (3.5 - 4 cols) */}
@@ -904,9 +913,14 @@ export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
                     <select
                       value={status}
                       onChange={(e) => setStatus(e.target.value)}
-                      className="px-2 py-0.5 bg-white border border-slate-300 rounded text-xs text-slate-700 focus:outline-none focus:border-[#2271b1]"
+                      disabled={isAuthor && status === 'publish'}
+                      className={`px-2 py-0.5 bg-white border border-slate-300 rounded text-xs text-slate-700 focus:outline-none focus:border-[#2271b1] ${
+                        isAuthor && status === 'publish' ? 'bg-slate-50 cursor-not-allowed' : ''
+                      }`}
                     >
-                      {!isAuthor && <option value="publish">Published</option>}
+                      <option value="publish" disabled={isAuthor && status !== 'publish'}>
+                        {status === 'publish' ? 'Published (Approved)' : 'Published'}
+                      </option>
                       <option value="pending">Pending Review</option>
                       <option value="draft">Draft</option>
                     </select>
@@ -925,7 +939,9 @@ export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
                         {isSubmitting
                           ? 'Saving Result Post...'
                           : isAuthor
-                          ? status === 'draft'
+                          ? status === 'publish'
+                            ? 'Update Published Post'
+                            : status === 'draft'
                             ? 'Save Draft'
                             : 'Submit for Review'
                           : isEdit || slugOrId
@@ -981,7 +997,7 @@ export default function ResultEditorForm({ slugOrId = null, isEdit = false }) {
                       https://educationmasters.in/result/{slug || 'result-slug'}
                     </div>
                     <div className="text-xs font-medium text-[#1a0dab] line-clamp-1 hover:underline cursor-pointer">
-                      {metaTitle || title || 'Post Title will appear here | Education Masters'}
+                      {metaTitle || title || 'Post Title will appear here'}
                     </div>
                     <div className="text-[11px] text-slate-600 line-clamp-2 leading-relaxed">
                       {metaDescription || 'Meta description preview will be displayed here as it appears on Google search results...'}

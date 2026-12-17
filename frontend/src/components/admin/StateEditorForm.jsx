@@ -14,42 +14,199 @@ import {
   Trash2,
   Globe,
   Landmark,
-  FileText,
-  Search,
   Sparkles,
   ChevronDown,
   ChevronUp,
-  Briefcase,
   ExternalLink,
+  Building2,
+  Layers,
 } from 'lucide-react';
-import JoditEditorWrapper from '@/components/admin/JoditEditorWrapper';
 import MediaLibraryModal from '@/components/admin/MediaLibraryModal';
+import RichEditorWithMedia from '@/components/admin/RichEditorWithMedia';
+import StateTabSectionEditor, {
+  STATE_PORTAL_TAB_CONFIGS,
+} from '@/components/admin/StateTabSectionEditor';
 import { getImageUrl } from '@/utils/image';
 import { toast } from '@/context/ToastContext';
 import { getAuthToken } from '@/utils/auth';
 import { cleanHtmlContent, stripHtmlToPlainText } from '@/utils/cleanHtml';
 import { BACKEND_URL } from '@/utils/api';
 
-export default function StateEditorForm({ stateId = null, isEdit = false }) {
+const SECTION_TABS = [
+  { id: 'all', label: 'All Sections', icon: Layers },
+  { id: 'general', label: 'Overview', icon: Landmark },
+  ...STATE_PORTAL_TAB_CONFIGS.map((cfg) => ({
+    id: cfg.sectionId,
+    label: cfg.tabLabel,
+    icon: cfg.icon,
+  })),
+  { id: 'institute', label: 'Institutes', icon: Building2 },
+];
+
+const normalizeSectionQuery = (raw = 'all') => {
+  const val = String(raw || 'all').trim().toLowerCase();
+  if (val === 'admit-cards' || val === 'admit-card') return 'admit_cards';
+  if (val === 'mcq-question' || val === 'mcq-questions' || val === 'mcqs') return 'mcq';
+  if (val === 'exam-calendar' || val === 'exam-calander' || val === 'calendar') return 'exam_calendar';
+  if (val === 'overview') return 'general';
+  if (val === 'institutes') return 'institute';
+  return SECTION_TABS.some((t) => t.id === val) ? val : 'all';
+};
+
+const createEmptySeo = () => ({
+  allow_indexing: true,
+  custom_h1: '',
+  meta_title: '',
+  meta_keywords: '',
+  meta_description: '',
+});
+
+const createEmptyTabData = () => ({
+  title: '',
+  subtitle: '',
+  featured_image: '',
+  top_description: '',
+  bottom_description: '',
+  title_hi: '',
+  top_description_hi: '',
+  bottom_description_hi: '',
+  seo: createEmptySeo(),
+  seo_hi: createEmptySeo(),
+});
+
+const createInitialTabContents = () => ({
+  overview: createEmptyTabData(),
+  jobs: createEmptyTabData(),
+  admit_cards: createEmptyTabData(),
+  results: createEmptyTabData(),
+  mcq: createEmptyTabData(),
+  articles: createEmptyTabData(),
+  news: createEmptyTabData(),
+  syllabus: createEmptyTabData(),
+  exam_calendar: createEmptyTabData(),
+  institute: createEmptyTabData(),
+});
+
+const hydrateTabContentsFromState = (item = {}) => {
+  const rawTabs = item.tab_contents || {};
+  const hydrateGeneric = (key) => {
+    const src = rawTabs[key] || {};
+    return {
+      ...createEmptyTabData(),
+      title: src.title || '',
+      subtitle: src.subtitle || '',
+      featured_image: src.featured_image || '',
+      top_description: cleanHtmlContent(src.top_description || ''),
+      bottom_description: cleanHtmlContent(src.bottom_description || ''),
+      title_hi: src.title_hi || '',
+      top_description_hi: cleanHtmlContent(src.top_description_hi || ''),
+      bottom_description_hi: cleanHtmlContent(src.bottom_description_hi || ''),
+      seo: {
+        ...createEmptySeo(),
+        ...(src.seo || {}),
+      },
+      seo_hi: {
+        ...createEmptySeo(),
+        ...(src.seo_hi || {}),
+      },
+    };
+  };
+
+  const overviewBase = hydrateGeneric('overview');
+  const jobsBase = hydrateGeneric('jobs');
+  const mcqBase = hydrateGeneric('mcq');
+  const instituteBase = hydrateGeneric('institute');
+
+  return {
+    overview: {
+      ...overviewBase,
+      seo: {
+        ...overviewBase.seo,
+        allow_indexing: rawTabs.overview?.seo?.allow_indexing ?? item.seo?.allow_indexing ?? true,
+        meta_title: rawTabs.overview?.seo?.meta_title || item.seo?.meta_title || '',
+        meta_keywords: rawTabs.overview?.seo?.meta_keywords || item.seo?.meta_keywords || '',
+        meta_description: rawTabs.overview?.seo?.meta_description || item.seo?.meta_description || '',
+      },
+    },
+    jobs: {
+      ...jobsBase,
+      title: jobsBase.title || item.jobs_title || '',
+      subtitle: jobsBase.subtitle || item.jobs_subtitle || '',
+      bottom_description: jobsBase.bottom_description || cleanHtmlContent(item.job_description || ''),
+      seo: {
+        ...jobsBase.seo,
+        allow_indexing: rawTabs.jobs?.seo?.allow_indexing ?? item.jobs_seo?.allow_indexing ?? true,
+        meta_title: jobsBase.seo.meta_title || item.jobs_seo?.meta_title || '',
+        meta_keywords: jobsBase.seo.meta_keywords || item.jobs_seo?.meta_keywords || '',
+        meta_description: jobsBase.seo.meta_description || item.jobs_seo?.meta_description || '',
+      },
+    },
+    admit_cards: hydrateGeneric('admit_cards'),
+    results: hydrateGeneric('results'),
+    mcq: {
+      ...mcqBase,
+      title: mcqBase.title || item.mcq_title || item.seo?.custom_h1 || '',
+      title_hi: mcqBase.title_hi || item.mcq_title_hi || item.seo_hi?.custom_h1 || '',
+      top_description: mcqBase.top_description || cleanHtmlContent(item.description || ''),
+      top_description_hi: mcqBase.top_description_hi || cleanHtmlContent(item.description_hi || ''),
+      seo: {
+        ...mcqBase.seo,
+        allow_indexing: rawTabs.mcq?.seo?.allow_indexing ?? item.seo?.allow_indexing ?? true,
+        custom_h1: mcqBase.seo.custom_h1 || item.mcq_title || item.seo?.custom_h1 || '',
+        meta_title: mcqBase.seo.meta_title || item.seo?.meta_title || '',
+        meta_keywords: mcqBase.seo.meta_keywords || item.seo?.meta_keywords || '',
+        meta_description: mcqBase.seo.meta_description || item.seo?.meta_description || '',
+      },
+      seo_hi: {
+        ...mcqBase.seo_hi,
+        allow_indexing: rawTabs.mcq?.seo_hi?.allow_indexing ?? true,
+        custom_h1: mcqBase.seo_hi.custom_h1 || item.mcq_title_hi || item.seo_hi?.custom_h1 || '',
+        meta_title: mcqBase.seo_hi.meta_title || item.seo_hi?.meta_title || '',
+        meta_keywords: mcqBase.seo_hi.meta_keywords || item.seo_hi?.meta_keywords || '',
+        meta_description: mcqBase.seo_hi.meta_description || item.seo_hi?.meta_description || '',
+      },
+    },
+    articles: hydrateGeneric('articles'),
+    news: hydrateGeneric('news'),
+    syllabus: hydrateGeneric('syllabus'),
+    exam_calendar: hydrateGeneric('exam_calendar'),
+    institute: {
+      ...instituteBase,
+      bottom_description:
+        instituteBase.bottom_description || cleanHtmlContent(item.institute_description || ''),
+    },
+  };
+};
+
+const hasTabSavedContent = (tab = {}) =>
+  Boolean(
+    tab.title?.trim() ||
+      tab.featured_image?.trim() ||
+      stripHtmlToPlainText(tab.top_description || '') ||
+      stripHtmlToPlainText(tab.bottom_description || '') ||
+      stripHtmlToPlainText(tab.top_description_hi || '') ||
+      stripHtmlToPlainText(tab.bottom_description_hi || '') ||
+      tab.seo?.meta_title?.trim() ||
+      tab.seo_hi?.meta_title?.trim()
+  );
+
+export default function StateEditorForm({ stateId = null, isEdit = false, initialSection = 'all' }) {
   const router = useRouter();
   const { data: session } = useSession();
 
-  // Loading & Saving States
   const [initialLoading, setInitialLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
-  const [serverMessage, setServerMessage] = useState(null); // { type: 'success' | 'error', text: '' }
+  const [serverMessage, setServerMessage] = useState(null);
   const [formErrors, setFormErrors] = useState({});
 
-  // Active Tab for Rich Text Editors: 'description_en' | 'description_hi' | 'job_description'
-  const [activeContentTab, setActiveContentTab] = useState('description_en');
-  // Active Tab for SEO: 'en' | 'hi'
-  const [activeSeoTab, setActiveSeoTab] = useState('en');
-  const [isSeoOpen, setIsSeoOpen] = useState(true);
+  const [activeSection, setActiveSection] = useState(() => normalizeSectionQuery(initialSection));
+  const [isOverviewSeoOpen, setIsOverviewSeoOpen] = useState(false);
 
-  // Media Library Modal
+  // Unified Media Library request state (supports image pickers, Add Media bar, and TinyMCE toolbar picker)
   const [mediaModalOpen, setMediaModalOpen] = useState(false);
+  const [mediaModalType, setMediaModalType] = useState('featured');
+  const pendingMediaRequestRef = useRef(null);
 
-  // Form Data State
   const [formData, setFormData] = useState({
     name: '',
     slug: '',
@@ -61,48 +218,22 @@ export default function StateEditorForm({ stateId = null, isEdit = false }) {
     population: '',
     image: '',
     about_state: '',
-    description: '',
-    description_hi: '',
-    job_description: '',
-    jobs_title: '',
-    jobs_subtitle: '',
-    jobs_seo: {
-      allow_indexing: true,
-      meta_title: '',
-      meta_keywords: '',
-      meta_description: '',
-    },
-    seo: {
-      allow_indexing: true,
-      meta_title: '',
-      meta_keywords: '',
-      meta_description: '',
-    },
-    seo_hi: {
-      meta_title: '',
-      meta_keywords: '',
-      meta_description: '',
-    },
+    overview_content: '',
+    tab_contents: createInitialTabContents(),
   });
 
   const [isCustomSlug, setIsCustomSlug] = useState(false);
 
-  // Token retrieval helper
-  const getActiveToken = useCallback(() => {
-    return getAuthToken(session);
-  }, [session]);
+  const getActiveToken = useCallback(() => getAuthToken(session), [session]);
 
-  // Slugify Helper
-  const slugify = (text) => {
-    return String(text || '')
+  const slugify = (text) =>
+    String(text || '')
       .toLowerCase()
       .trim()
       .replace(/[^\w\s-]/g, '')
       .replace(/[\s_-]+/g, '-')
       .replace(/^-+|-+$/g, '');
-  };
 
-  // Fetch State Details for Editing
   useEffect(() => {
     if (!isEdit || !stateId) return;
 
@@ -133,28 +264,8 @@ export default function StateEditorForm({ stateId = null, isEdit = false }) {
             population: item.population || '',
             image: item.image || '',
             about_state: cleanHtmlContent(item.about_state || ''),
-            description: cleanHtmlContent(item.description || ''),
-            description_hi: cleanHtmlContent(item.description_hi || ''),
-            job_description: cleanHtmlContent(item.job_description || ''),
-            jobs_title: item.jobs_title || '',
-            jobs_subtitle: item.jobs_subtitle || '',
-            jobs_seo: {
-              allow_indexing: item.jobs_seo?.allow_indexing ?? true,
-              meta_title: item.jobs_seo?.meta_title || '',
-              meta_keywords: item.jobs_seo?.meta_keywords || '',
-              meta_description: item.jobs_seo?.meta_description || '',
-            },
-            seo: {
-              allow_indexing: item.seo?.allow_indexing ?? true,
-              meta_title: item.seo?.meta_title || '',
-              meta_keywords: item.seo?.meta_keywords || '',
-              meta_description: item.seo?.meta_description || '',
-            },
-            seo_hi: {
-              meta_title: item.seo_hi?.meta_title || '',
-              meta_keywords: item.seo_hi?.meta_keywords || '',
-              meta_description: item.seo_hi?.meta_description || '',
-            },
+            overview_content: cleanHtmlContent(item.overview_content || ''),
+            tab_contents: hydrateTabContentsFromState(item),
           });
           setIsCustomSlug(true);
         } else if (isMounted) {
@@ -176,7 +287,6 @@ export default function StateEditorForm({ stateId = null, isEdit = false }) {
     };
   }, [isEdit, stateId, getActiveToken]);
 
-  // Handle Input Changes
   const handleInputChange = (field, value) => {
     setFormData((prev) => {
       const updated = { ...prev, [field]: value };
@@ -191,80 +301,150 @@ export default function StateEditorForm({ stateId = null, isEdit = false }) {
     }
   };
 
-  // Handle Jobs SEO Changes
-  const handleJobsSeoChange = (field, value) => {
+  const handleTabFieldChange = (tabKey, field, value) => {
     setFormData((prev) => ({
       ...prev,
-      jobs_seo: {
-        ...prev.jobs_seo,
-        [field]: value,
+      tab_contents: {
+        ...prev.tab_contents,
+        [tabKey]: {
+          ...prev.tab_contents[tabKey],
+          [field]: value,
+        },
       },
     }));
   };
 
-  // Auto-generate default Jobs SEO
-  const generateDefaultJobsSeo = () => {
+  const handleTabSeoChange = (tabKey, lang, field, value) => {
+    const seoKey = lang === 'hi' ? 'seo_hi' : 'seo';
+    setFormData((prev) => ({
+      ...prev,
+      tab_contents: {
+        ...prev.tab_contents,
+        [tabKey]: {
+          ...prev.tab_contents[tabKey],
+          [seoKey]: {
+            ...(prev.tab_contents[tabKey]?.[seoKey] || {}),
+            [field]: value,
+          },
+        },
+      },
+    }));
+  };
+
+  const handleAutoSuggestTab = (cfg) => {
     const stateName = formData.name?.trim() || 'State';
-    const defTitle = `${stateName} Government Jobs 2026 - Latest Recruitment Notifications | Education Masters`;
-    const defDesc = `Explore latest ${stateName} government jobs, recruitment notifications, admit cards, and application forms in 2026. Apply online for ${stateName} PSC, Police, Teaching, and State Department vacancies.`;
-    const defKeywords = `${stateName} government jobs, ${stateName} sarkari naukri, ${stateName} recruitment 2026, ${stateName} vacancy, ${stateName} PSC jobs, ${stateName} police bharti`;
-
-    setFormData((prev) => ({
-      ...prev,
-      jobs_title: prev.jobs_title || `${stateName} Government Jobs 2026`,
-      jobs_subtitle: prev.jobs_subtitle || `Latest Notifications, Online Application Forms & Vacancies in ${stateName}`,
-      jobs_seo: {
-        allow_indexing: prev.jobs_seo?.allow_indexing ?? true,
-        meta_title: prev.jobs_seo?.meta_title || defTitle,
-        meta_description: prev.jobs_seo?.meta_description || defDesc,
-        meta_keywords: prev.jobs_seo?.meta_keywords || defKeywords,
-      },
-    }));
-    toast.success('Generated default Jobs Title & SEO suggestions!');
-  };
-
-  // Handle General State SEO Changes
-  const handleSeoChange = (lang, field, value) => {
     setFormData((prev) => {
-      if (lang === 'en') {
-        return {
-          ...prev,
-          seo: {
-            ...prev.seo,
-            [field]: value,
-          },
-        };
-      } else {
-        return {
-          ...prev,
-          seo_hi: {
-            ...prev.seo_hi,
-            [field]: value,
-          },
+      const current = prev.tab_contents[cfg.key] || createEmptyTabData();
+      const next = {
+        ...current,
+        title: current.title || cfg.defaults.title(stateName),
+        subtitle: current.subtitle || cfg.defaults.subtitle(stateName),
+        seo: {
+          ...current.seo,
+          allow_indexing: current.seo?.allow_indexing ?? true,
+          meta_title: current.seo?.meta_title || cfg.defaults.metaTitle(stateName),
+          meta_keywords: current.seo?.meta_keywords || cfg.defaults.metaKeywords(stateName),
+          meta_description: current.seo?.meta_description || cfg.defaults.metaDesc(stateName),
+        },
+      };
+      if (cfg.supportsHindi) {
+        next.title_hi = current.title_hi || cfg.defaults.titleHi?.(stateName) || '';
+        next.seo_hi = {
+          ...current.seo_hi,
+          allow_indexing: current.seo_hi?.allow_indexing ?? true,
+          meta_title: current.seo_hi?.meta_title || cfg.defaults.metaTitleHi?.(stateName) || '',
+          meta_keywords:
+            current.seo_hi?.meta_keywords || cfg.defaults.metaKeywordsHi?.(stateName) || '',
+          meta_description:
+            current.seo_hi?.meta_description || cfg.defaults.metaDescHi?.(stateName) || '',
         };
       }
+      return {
+        ...prev,
+        tab_contents: {
+          ...prev.tab_contents,
+          [cfg.key]: next,
+        },
+      };
     });
+    toast.success(`Generated recommended ${cfg.tabLabel} Title & SEO suggestions!`);
   };
 
-  // Select Image from Media Library
-  const handleImageSelect = (mediaItem) => {
-    if (!mediaItem) return;
-    const imgUrl =
-      mediaItem.file ||
-      mediaItem.url ||
-      mediaItem.img_url ||
-      (mediaItem.path && mediaItem.name ? `${mediaItem.path.replace(/\/$/, '')}/${mediaItem.name}` : mediaItem.path) ||
-      '';
-    handleInputChange('image', imgUrl);
+  const handleAutoSuggestOverviewSeo = () => {
+    const stateName = formData.name?.trim() || 'State';
+    setFormData((prev) => {
+      const current = prev.tab_contents.overview || createEmptyTabData();
+      return {
+        ...prev,
+        tab_contents: {
+          ...prev.tab_contents,
+          overview: {
+            ...current,
+            seo: {
+              ...current.seo,
+              allow_indexing: current.seo?.allow_indexing ?? true,
+              meta_title:
+                current.seo?.meta_title ||
+                `${stateName} Overview & Govt Jobs 2026 - GK MCQs, Admit Cards & Syllabus`,
+              meta_keywords:
+                current.seo?.meta_keywords ||
+                `${stateName} overview, ${stateName} government jobs, ${stateName} GK MCQs, ${stateName} admit card, ${stateName} results`,
+              meta_description:
+                current.seo?.meta_description ||
+                `Complete ${stateName} government exam guide 2026: latest recruitment jobs, subject-wise GK MCQs, admit cards, results, articles, districts, and official syllabus.`,
+            },
+          },
+        },
+      };
+    });
+    toast.success('Generated default Overview SEO metadata!');
+  };
+
+  const handleRequestMedia = useCallback((request) => {
+    pendingMediaRequestRef.current = request;
+    setMediaModalType(request?.mode === 'featured' ? 'featured' : 'editor');
+    setMediaModalOpen(true);
+  }, []);
+
+  const handleCloseMediaModal = () => {
+    pendingMediaRequestRef.current = null;
     setMediaModalOpen(false);
   };
 
-  // Form Submit Handler
+  const handleImageSelect = (mediaItem) => {
+    if (!mediaItem) return;
+    const rawUrl =
+      mediaItem.file ||
+      mediaItem.url ||
+      mediaItem.img_url ||
+      (mediaItem.path && mediaItem.name
+        ? `${mediaItem.path.replace(/\/$/, '')}/${mediaItem.name}`
+        : mediaItem.path) ||
+      '';
+    if (!rawUrl) return;
+
+    const resolvedUrl = getImageUrl(mediaItem, '') || getImageUrl(rawUrl, rawUrl) || rawUrl;
+    const altText = mediaItem.alt || mediaItem.title || mediaItem.name || 'image';
+    const req = pendingMediaRequestRef.current;
+
+    if (req?.mode === 'featured' && typeof req.onSelectUrl === 'function') {
+      req.onSelectUrl(rawUrl);
+    } else if (req?.mode === 'picker_callback' && typeof req.pickerCallback === 'function') {
+      req.pickerCallback(resolvedUrl, { alt: altText });
+    } else if (req?.mode === 'insert_html' && typeof req.insertHtml === 'function') {
+      const safeAlt = String(altText).replace(/"/g, '&quot;');
+      const imgHtml = `<p><img src="${resolvedUrl}" alt="${safeAlt}" style="max-width:100%; height:auto; border-radius:6px; margin:12px 0;" /></p>`;
+      req.insertHtml(imgHtml);
+    }
+
+    pendingMediaRequestRef.current = null;
+    setMediaModalOpen(false);
+  };
+
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
     setServerMessage(null);
 
-    // Validation
     const errors = {};
     if (!formData.name?.trim()) {
       errors.name = 'State name is required';
@@ -290,31 +470,80 @@ export default function StateEditorForm({ stateId = null, isEdit = false }) {
         : `${BACKEND_URL}/apis/v1/states`;
       const method = isEdit ? 'PUT' : 'POST';
 
+      const sanitizedTabs = {};
+      for (const key of Object.keys(formData.tab_contents)) {
+        const t = formData.tab_contents[key] || {};
+        sanitizedTabs[key] = {
+          title: stripHtmlToPlainText(t.title || ''),
+          subtitle: stripHtmlToPlainText(t.subtitle || ''),
+          featured_image: String(t.featured_image || '').trim(),
+          top_description: cleanHtmlContent(t.top_description || ''),
+          bottom_description: cleanHtmlContent(t.bottom_description || ''),
+          title_hi: stripHtmlToPlainText(t.title_hi || ''),
+          top_description_hi: cleanHtmlContent(t.top_description_hi || ''),
+          bottom_description_hi: cleanHtmlContent(t.bottom_description_hi || ''),
+          seo: {
+            allow_indexing: t.seo?.allow_indexing ?? true,
+            custom_h1: stripHtmlToPlainText(t.seo?.custom_h1 || t.title || ''),
+            meta_title: stripHtmlToPlainText(t.seo?.meta_title || ''),
+            meta_keywords: stripHtmlToPlainText(t.seo?.meta_keywords || ''),
+            meta_description: stripHtmlToPlainText(t.seo?.meta_description || ''),
+          },
+          seo_hi: {
+            allow_indexing: t.seo_hi?.allow_indexing ?? true,
+            custom_h1: stripHtmlToPlainText(t.seo_hi?.custom_h1 || t.title_hi || ''),
+            meta_title: stripHtmlToPlainText(t.seo_hi?.meta_title || ''),
+            meta_keywords: stripHtmlToPlainText(t.seo_hi?.meta_keywords || ''),
+            meta_description: stripHtmlToPlainText(t.seo_hi?.meta_description || ''),
+          },
+        };
+      }
+
+      const jobsTab = sanitizedTabs.jobs;
+      const mcqTab = sanitizedTabs.mcq;
+      const instituteTab = sanitizedTabs.institute;
+
       const payload = {
-        ...formData,
-        jobs_title: stripHtmlToPlainText(formData.jobs_title || ''),
-        jobs_subtitle: stripHtmlToPlainText(formData.jobs_subtitle || ''),
+        name: formData.name,
+        slug: formData.slug,
+        state_number: formData.state_number,
+        capital: formData.capital,
+        governor: formData.governor,
+        chief_minister: formData.chief_minister,
+        land_area: formData.land_area,
+        population: formData.population,
+        image: formData.image,
+        about_state: cleanHtmlContent(formData.about_state),
+        overview_content: cleanHtmlContent(formData.overview_content),
+        // Synced legacy fields + complete tab_contents map
+        jobs_title: jobsTab.title,
+        jobs_subtitle: jobsTab.subtitle,
         jobs_seo: {
-          allow_indexing: formData.jobs_seo?.allow_indexing ?? true,
-          meta_title: stripHtmlToPlainText(formData.jobs_seo?.meta_title || ''),
-          meta_keywords: stripHtmlToPlainText(formData.jobs_seo?.meta_keywords || ''),
-          meta_description: stripHtmlToPlainText(formData.jobs_seo?.meta_description || ''),
+          allow_indexing: jobsTab.seo.allow_indexing,
+          meta_title: jobsTab.seo.meta_title,
+          meta_keywords: jobsTab.seo.meta_keywords,
+          meta_description: jobsTab.seo.meta_description,
         },
+        job_description: jobsTab.bottom_description,
+        mcq_title: mcqTab.title,
+        mcq_title_hi: mcqTab.title_hi,
+        description: mcqTab.top_description,
+        description_hi: mcqTab.top_description_hi,
         seo: {
-          allow_indexing: formData.seo?.allow_indexing ?? true,
-          meta_title: stripHtmlToPlainText(formData.seo?.meta_title || ''),
-          meta_keywords: stripHtmlToPlainText(formData.seo?.meta_keywords || ''),
-          meta_description: stripHtmlToPlainText(formData.seo?.meta_description || ''),
+          allow_indexing: mcqTab.seo.allow_indexing,
+          custom_h1: mcqTab.title,
+          meta_title: mcqTab.seo.meta_title,
+          meta_keywords: mcqTab.seo.meta_keywords,
+          meta_description: mcqTab.seo.meta_description,
         },
         seo_hi: {
-          meta_title: stripHtmlToPlainText(formData.seo_hi?.meta_title || ''),
-          meta_keywords: stripHtmlToPlainText(formData.seo_hi?.meta_keywords || ''),
-          meta_description: stripHtmlToPlainText(formData.seo_hi?.meta_description || ''),
+          custom_h1: mcqTab.title_hi,
+          meta_title: mcqTab.seo_hi.meta_title,
+          meta_keywords: mcqTab.seo_hi.meta_keywords,
+          meta_description: mcqTab.seo_hi.meta_description,
         },
-        description: cleanHtmlContent(formData.description),
-        description_hi: cleanHtmlContent(formData.description_hi),
-        job_description: cleanHtmlContent(formData.job_description),
-        about_state: cleanHtmlContent(formData.about_state),
+        institute_description: instituteTab.bottom_description,
+        tab_contents: sanitizedTabs,
       };
 
       const res = await fetch(endpoint, {
@@ -330,20 +559,14 @@ export default function StateEditorForm({ stateId = null, isEdit = false }) {
 
       if (data.success) {
         const msg = isEdit ? 'State updated successfully!' : 'State created successfully!';
-        setServerMessage({
-          type: 'success',
-          text: msg,
-        });
+        setServerMessage({ type: 'success', text: msg });
         toast.success(msg);
         setTimeout(() => {
           router.push('/edu-admin/states');
         }, 1000);
       } else {
         const errMsg = data.message || (isEdit ? 'Failed to update state' : 'Failed to create state');
-        setServerMessage({
-          type: 'error',
-          text: errMsg,
-        });
+        setServerMessage({ type: 'error', text: errMsg });
         toast.error(errMsg);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -367,57 +590,130 @@ export default function StateEditorForm({ stateId = null, isEdit = false }) {
     );
   }
 
+  const overviewTab = formData.tab_contents.overview || createEmptyTabData();
+  const instituteTab = formData.tab_contents.institute || createEmptyTabData();
+
   return (
     <div className="w-full space-y-5 pb-16">
       {/* Top Navigation & Action Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 sm:p-5 rounded-xl border border-slate-200 shadow-xs">
-        <div className="flex items-center gap-3">
-          <Link
-            href="/edu-admin/states"
-            className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors shadow-2xs"
-            title="Back to States list"
-          >
-            <ArrowLeft size={16} />
-          </Link>
-          <div>
-            <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              <Landmark size={20} className="text-[#2271b1]" />
-              <span>{isEdit ? `Edit State: ${formData.name || 'Untitled'}` : 'Add New State'}</span>
-            </h1>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {isEdit ? 'Update administrative details, descriptions, and SEO configuration.' : 'Create a new state with administrative attributes, rich content, and SEO metadata.'}
-            </p>
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/edu-admin/states"
+              className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors shadow-2xs shrink-0"
+              title="Back to States list"
+            >
+              <ArrowLeft size={16} />
+            </Link>
+            <div>
+              <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2 flex-wrap">
+                <Landmark size={20} className="text-[#2271b1]" />
+                <span>{isEdit ? `Edit State: ${formData.name || 'Untitled'}` : 'Add New State'}</span>
+                {activeSection !== 'all' && (
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                    {SECTION_TABS.find((t) => t.id === activeSection)?.label}
+                  </span>
+                )}
+              </h1>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {isEdit
+                  ? 'Manage Overview, Jobs, Admit Cards, Results, MCQs, Articles, News, Syllabus & Institutes content, featured images, and SEO.'
+                  : 'Create a new state portal with tab content editors, featured images, and SEO metadata.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {formData.slug && (
+              <>
+                <a
+                  href={`/state/${formData.slug}/overview`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-2 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                >
+                  <ExternalLink size={12} />
+                  <span>State Portal</span>
+                </a>
+                <a
+                  href={`/state/${formData.slug}/jobs`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                >
+                  <ExternalLink size={12} />
+                  <span>Jobs Page</span>
+                </a>
+                <a
+                  href={`/state/${formData.slug}/mcq-question`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-2 text-xs font-semibold text-orange-700 bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-lg transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                >
+                  <ExternalLink size={12} />
+                  <span>MCQs Tab</span>
+                </a>
+              </>
+            )}
+            <Link
+              href="/edu-admin/states"
+              className="px-3.5 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+            >
+              Cancel
+            </Link>
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={saving}
+              className="px-4 py-2 bg-[#2271b1] hover:bg-[#135e96] disabled:opacity-50 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+            >
+              {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+              <span>{saving ? 'Saving...' : isEdit ? 'Update State' : 'Publish State'}</span>
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
-          {formData.slug && (
-            <a
-              href={`/state/${formData.slug}/jobs`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
-              title="Open live state jobs page in new tab"
-            >
-              <ExternalLink size={13} />
-              <span>View Jobs Page</span>
-            </a>
-          )}
-          <Link
-            href="/edu-admin/states"
-            className="px-3.5 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
-          >
-            Cancel
-          </Link>
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={saving}
-            className="px-4 py-2 bg-[#2271b1] hover:bg-[#135e96] disabled:opacity-50 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-          >
-            {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-            <span>{saving ? 'Saving...' : isEdit ? 'Update State' : 'Publish State'}</span>
-          </button>
+        {/* Section Switcher Bar Covering ALL State Portal Tabs */}
+        <div className="px-4 sm:px-5 py-2.5 bg-slate-50/90 border-t border-slate-200/80 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {SECTION_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeSection === tab.id;
+            const hasSavedContent =
+              tab.id === 'general'
+                ? Boolean(
+                    formData.name ||
+                      formData.about_state ||
+                      stripHtmlToPlainText(formData.overview_content)
+                  )
+                : tab.id === 'all'
+                  ? false
+                  : hasTabSavedContent(formData.tab_contents[tab.id]);
+
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveSection(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                  isActive
+                    ? 'bg-[#2271b1] border-[#2271b1] text-white shadow-2xs'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Icon size={13} className={isActive ? 'text-white' : 'text-slate-400'} />
+                <span>{tab.label}</span>
+                {hasSavedContent && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isActive ? 'bg-emerald-300' : 'bg-emerald-500'
+                    }`}
+                    title="Has saved content"
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -439,43 +735,56 @@ export default function StateEditorForm({ stateId = null, isEdit = false }) {
         </div>
       )}
 
-      {/* Main Grid: Card 1 - Basic & Admin Info */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="bg-slate-50/80 px-5 py-3.5 border-b border-slate-200 flex items-center gap-2">
-          <Landmark size={15} className="text-[#2271b1]" />
-          <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-            General &amp; Administrative Details
-          </h2>
-        </div>
-
-        <div className="p-5 sm:p-6 space-y-5">
-          {/* Row 1: Name & Slug */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                State Name <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                value={formData.name}
-                onChange={(e) => handleInputChange('name', e.target.value)}
-                placeholder="e.g. Uttarakhand, Maharashtra, Assam..."
-                className={`w-full px-3.5 py-2 text-xs sm:text-sm bg-white border rounded-lg focus:outline-none transition-colors ${
-                  formErrors.name
-                    ? 'border-rose-400 focus:border-rose-500 ring-1 ring-rose-400'
-                    : 'border-slate-300 focus:border-[#2271b1] focus:ring-1 focus:ring-[#2271b1]'
-                }`}
-              />
-              {formErrors.name && (
-                <p className="text-[11px] text-rose-600 font-medium mt-1">{formErrors.name}</p>
-              )}
+      {/* 1. Overview / General & Administrative Details */}
+      {(activeSection === 'all' || activeSection === 'general') && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="bg-slate-50/80 px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Landmark size={15} className="text-[#2271b1]" />
+              <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                State Overview &amp; Administrative Details
+              </h2>
             </div>
+            {formData.slug && (
+              <a
+                href={`/state/${formData.slug}/overview`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-semibold text-[#2271b1] hover:underline inline-flex items-center gap-1"
+              >
+                <span>Preview Overview</span>
+                <ExternalLink size={12} />
+              </a>
+            )}
+          </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-800 mb-1.5">
-                Slug <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
+          <div className="p-5 sm:p-6 space-y-5">
+            {/* Row 1: Name & Slug */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                  State Name <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={formData.name}
+                  onChange={(e) => handleInputChange('name', e.target.value)}
+                  placeholder="e.g. Uttarakhand, Maharashtra, Assam..."
+                  className={`w-full px-3.5 py-2 text-xs sm:text-sm bg-white border rounded-lg focus:outline-none transition-colors ${
+                    formErrors.name
+                      ? 'border-rose-400 focus:border-rose-500 ring-1 ring-rose-400'
+                      : 'border-slate-300 focus:border-[#2271b1] focus:ring-1 focus:ring-[#2271b1]'
+                  }`}
+                />
+                {formErrors.name && (
+                  <p className="text-[11px] text-rose-600 font-medium mt-1">{formErrors.name}</p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                  Slug <span className="text-rose-500">*</span>
+                </label>
                 <input
                   type="text"
                   value={formData.slug}
@@ -490,680 +799,352 @@ export default function StateEditorForm({ stateId = null, isEdit = false }) {
                       : 'border-slate-300 focus:border-[#2271b1] focus:ring-1 focus:ring-[#2271b1]'
                   }`}
                 />
+                {formErrors.slug && (
+                  <p className="text-[11px] text-rose-600 font-medium mt-1">{formErrors.slug}</p>
+                )}
               </div>
-              {formErrors.slug && (
-                <p className="text-[11px] text-rose-600 font-medium mt-1">{formErrors.slug}</p>
-              )}
-            </div>
-          </div>
-
-          {/* Row 2: State No, Capital, Governor, Chief Minister */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                State Number
-              </label>
-              <input
-                type="text"
-                value={formData.state_number}
-                onChange={(e) => handleInputChange('state_number', e.target.value)}
-                placeholder="e.g. 1st State, 05, etc."
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-              />
-              <span className="text-[10px] text-slate-400 block mt-0.5">The state order/number</span>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Capital
-              </label>
-              <input
-                type="text"
-                value={formData.capital}
-                onChange={(e) => handleInputChange('capital', e.target.value)}
-                placeholder="e.g. Dehradun / Gairsain"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-              />
-              <span className="text-[10px] text-slate-400 block mt-0.5">The primary capital</span>
+            {/* Row 2: State No, Capital, Governor, Chief Minister */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  State Number
+                </label>
+                <input
+                  type="text"
+                  value={formData.state_number}
+                  onChange={(e) => handleInputChange('state_number', e.target.value)}
+                  placeholder="e.g. 27th, 05"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Capital</label>
+                <input
+                  type="text"
+                  value={formData.capital}
+                  onChange={(e) => handleInputChange('capital', e.target.value)}
+                  placeholder="e.g. Dehradun / Gairsain"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Governor</label>
+                <input
+                  type="text"
+                  value={formData.governor}
+                  onChange={(e) => handleInputChange('governor', e.target.value)}
+                  placeholder="Current Governor Name"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Chief Minister
+                </label>
+                <input
+                  type="text"
+                  value={formData.chief_minister}
+                  onChange={(e) => handleInputChange('chief_minister', e.target.value)}
+                  placeholder="Current Chief Minister"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
+                />
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Governor
-              </label>
-              <input
-                type="text"
-                value={formData.governor}
-                onChange={(e) => handleInputChange('governor', e.target.value)}
-                placeholder="Current Governor Name"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-              />
-              <span className="text-[10px] text-slate-400 block mt-0.5">Honourable Governor</span>
-            </div>
+            {/* Row 3: Land Area, Population, Featured Image */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Land Area
+                </label>
+                <input
+                  type="text"
+                  value={formData.land_area}
+                  onChange={(e) => handleInputChange('land_area', e.target.value)}
+                  placeholder="e.g. 53,483 km²"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
+                />
+              </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Chief Minister
-              </label>
-              <input
-                type="text"
-                value={formData.chief_minister}
-                onChange={(e) => handleInputChange('chief_minister', e.target.value)}
-                placeholder="Current Chief Minister"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-              />
-              <span className="text-[10px] text-slate-400 block mt-0.5">Current Head of Govt</span>
-            </div>
-          </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Population
+                </label>
+                <input
+                  type="text"
+                  value={formData.population}
+                  onChange={(e) => handleInputChange('population', e.target.value)}
+                  placeholder="e.g. 1.01 Crores"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
+                />
+              </div>
 
-          {/* Row 3: Land Area, Population, Featured Image */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Land Area
-              </label>
-              <input
-                type="text"
-                value={formData.land_area}
-                onChange={(e) => handleInputChange('land_area', e.target.value)}
-                placeholder="e.g. 53,483 km²"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-              />
-              <span className="text-[10px] text-slate-400 block mt-0.5">Geographical area</span>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Population
-              </label>
-              <input
-                type="text"
-                value={formData.population}
-                onChange={(e) => handleInputChange('population', e.target.value)}
-                placeholder="e.g. 10.1 Million"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-              />
-              <span className="text-[10px] text-slate-400 block mt-0.5">Estimated population</span>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Featured Image / Emblem / Map
-              </label>
-              <div className="flex items-center gap-3">
-                {formData.image ? (
-                  <div className="relative w-14 h-14 rounded-lg border border-slate-200 bg-slate-50 overflow-hidden shrink-0 shadow-2xs group">
-                    <img
-                      src={getImageUrl(formData.image)}
-                      alt="State thumbnail"
-                      className="w-full h-full object-contain p-1"
-                    />
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Featured Image / Emblem / Map
+                </label>
+                <div className="flex items-center gap-3">
+                  {formData.image ? (
+                    <div className="relative w-14 h-14 rounded-lg border border-slate-200 bg-slate-50 overflow-hidden shrink-0 shadow-2xs group">
+                      <img
+                        src={getImageUrl(formData.image)}
+                        alt="State thumbnail"
+                        className="w-full h-full object-contain p-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleInputChange('image', '')}
+                        className="absolute inset-0 bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                        title="Remove image"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="w-14 h-14 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-slate-400 shrink-0">
+                      <ImageIcon size={20} />
+                    </div>
+                  )}
+                  <div className="flex-1 min-w-0">
                     <button
                       type="button"
-                      onClick={() => handleInputChange('image', '')}
-                      className="absolute inset-0 bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                      title="Remove image"
+                      onClick={() =>
+                        handleRequestMedia({
+                          mode: 'featured',
+                          onSelectUrl: (url) => handleInputChange('image', url),
+                        })
+                      }
+                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
                     >
-                      <Trash2 size={14} />
+                      <ImageIcon size={13} />
+                      <span>{formData.image ? 'Change Image' : 'Select Image'}</span>
                     </button>
+                    {formData.image && (
+                      <span className="text-[10px] text-slate-400 truncate block mt-1">
+                        {formData.image}
+                      </span>
+                    )}
                   </div>
-                ) : (
-                  <div className="w-14 h-14 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-slate-400 shrink-0">
-                    <ImageIcon size={20} />
-                  </div>
-                )}
-                <div className="flex-1 min-w-0">
+                </div>
+              </div>
+            </div>
+
+            {/* Row 4: About State Textarea */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                About State (Short Overview / Key Highlights)
+              </label>
+              <textarea
+                rows={3}
+                value={formData.about_state}
+                onChange={(e) => handleInputChange('about_state', e.target.value)}
+                placeholder="Key facts, geographic importance, history, and brief summary about this state..."
+                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none resize-y"
+              />
+            </div>
+
+            {/* Row 5: Overview Rich Content Editor */}
+            <div className="pt-2 border-t border-slate-100">
+              <RichEditorWithMedia
+                key="overview-content-editor"
+                label={`About ${formData.name || 'State'} Content (State Overview Rich Editor)`}
+                placementBadge="Overview Bottom Section"
+                hint={`Displayed in About ${formData.name || 'State'} on /state/${formData.slug || 'state'}/overview`}
+                value={formData.overview_content}
+                onChange={(val) => handleInputChange('overview_content', val)}
+                height={400}
+                placeholder={`Write rich About ${formData.name || 'State'} overview, history, geography, economy, administration, and highlights...`}
+                onRequestMedia={handleRequestMedia}
+              />
+            </div>
+
+            {/* Overview SEO Accordion */}
+            <div className="border border-slate-200 rounded-xl overflow-hidden">
+              <div
+                onClick={() => setIsOverviewSeoOpen((p) => !p)}
+                className="bg-slate-50/90 px-4 py-3 flex items-center justify-between cursor-pointer select-none"
+              >
+                <div className="flex items-center gap-2">
+                  <Globe size={14} className="text-[#2271b1]" />
+                  <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                    Overview Page Heading &amp; SEO Metadata
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setMediaModalOpen(true)}
-                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleAutoSuggestOverviewSeo();
+                      setIsOverviewSeoOpen(true);
+                    }}
+                    className="px-2.5 py-1 bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <ImageIcon size={13} />
-                    <span>{formData.image ? 'Change Image' : 'Select Image'}</span>
+                    <Sparkles size={11} />
+                    <span>Auto-Suggest</span>
                   </button>
-                  {formData.image && (
-                    <span className="text-[10px] text-slate-400 truncate block mt-1">
-                      {formData.image}
-                    </span>
+                  {isOverviewSeoOpen ? (
+                    <ChevronUp size={15} className="text-slate-500" />
+                  ) : (
+                    <ChevronDown size={15} className="text-slate-500" />
                   )}
                 </div>
               </div>
-            </div>
-          </div>
 
-          {/* Row 4: About State Textarea */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              About State (Short Overview / Key Highlights)
-            </label>
-            <textarea
-              rows={3}
-              value={formData.about_state}
-              onChange={(e) => handleInputChange('about_state', e.target.value)}
-              placeholder="Key facts, geographic importance, history, and brief summary about this state..."
-              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none resize-y"
-            />
+              {isOverviewSeoOpen && (
+                <div className="p-4 space-y-4 bg-white border-t border-slate-200">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Custom Overview H1 Title (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={overviewTab.title || ''}
+                        onChange={(e) => handleTabFieldChange('overview', 'title', e.target.value)}
+                        placeholder={`${formData.name || 'State'} State Overview 2026`}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Overview Subtitle (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={overviewTab.subtitle || ''}
+                        onChange={(e) => handleTabFieldChange('overview', 'subtitle', e.target.value)}
+                        placeholder={`Complete ${formData.name || 'State'} Govt Jobs, GK MCQs & Exam Updates`}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Overview Meta Title
+                      </label>
+                      <input
+                        type="text"
+                        value={overviewTab.seo?.meta_title || ''}
+                        onChange={(e) => handleTabSeoChange('overview', 'en', 'meta_title', e.target.value)}
+                        placeholder={`${formData.name || 'State'} Overview & Govt Jobs 2026`}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Overview Meta Keywords
+                      </label>
+                      <input
+                        type="text"
+                        value={overviewTab.seo?.meta_keywords || ''}
+                        onChange={(e) =>
+                          handleTabSeoChange('overview', 'en', 'meta_keywords', e.target.value)
+                        }
+                        placeholder={`${formData.name || 'state'} govt jobs, overview, admit card, syllabus`}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Overview Meta Description
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={overviewTab.seo?.meta_description || ''}
+                      onChange={(e) =>
+                        handleTabSeoChange('overview', 'en', 'meta_description', e.target.value)
+                      }
+                      placeholder={`Complete ${formData.name || 'State'} government exam portal guide...`}
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none resize-none"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Main Grid: Card 2 - Rich Text Editors for Descriptions */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="bg-slate-50/80 px-5 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <FileText size={15} className="text-[#2271b1]" />
-            <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-              State Content &amp; Descriptions
-            </h2>
-          </div>
+      {/* 2. Parameterized State Portal Tabs: Jobs, Admit Cards, Results, MCQs, Articles, News, Syllabus */}
+      {STATE_PORTAL_TAB_CONFIGS.filter(
+        (cfg) => activeSection === 'all' || activeSection === cfg.sectionId
+      ).map((cfg) => (
+        <StateTabSectionEditor
+          key={cfg.key}
+          config={cfg}
+          stateName={formData.name}
+          stateSlug={formData.slug}
+          tabData={formData.tab_contents[cfg.key] || createEmptyTabData()}
+          onFieldChange={(field, val) => handleTabFieldChange(cfg.key, field, val)}
+          onSeoChange={(lang, field, val) => handleTabSeoChange(cfg.key, lang, field, val)}
+          onAutoSuggest={() => handleAutoSuggestTab(cfg)}
+          onRequestMedia={handleRequestMedia}
+        />
+      ))}
 
-          {/* Tab buttons */}
-          <div className="flex items-center bg-slate-200/80 p-0.5 rounded-lg text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => setActiveContentTab('description_en')}
-              className={`px-3 py-1.5 rounded-md transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeContentTab === 'description_en'
-                  ? 'bg-white text-slate-900 shadow-2xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span>🇬🇧</span>
-              <span>English Description</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveContentTab('description_hi')}
-              className={`px-3 py-1.5 rounded-md transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeContentTab === 'description_hi'
-                  ? 'bg-white text-slate-900 shadow-2xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span>🇮🇳</span>
-              <span>Hindi Description</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveContentTab('job_description')}
-              className={`px-3 py-1.5 rounded-md transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeContentTab === 'job_description'
-                  ? 'bg-white text-slate-900 shadow-2xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span>💼</span>
-              <span>Job Description</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="p-5 sm:p-6">
-          {/* Tab 1: English Description */}
-          {activeContentTab === 'description_en' && (
-            <div className="space-y-2 animate-in fade-in duration-150">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-800">
-                  State Description (English Content)
-                </label>
-                <span className="text-[11px] text-slate-400">
-                  Full rich article / guide displayed on the state portal in English.
-                </span>
+      {/* 3. State Institute Directory Content */}
+      {(activeSection === 'all' || activeSection === 'institute') && (
+        <div className="bg-white rounded-xl border border-orange-200/90 shadow-xs overflow-hidden">
+          <div className="bg-gradient-to-r from-orange-50/90 via-amber-50/50 to-slate-50 px-5 py-3.5 border-b border-orange-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-orange-500 text-white flex items-center justify-center shadow-2xs shrink-0">
+                <Building2 size={16} />
               </div>
-              <div className="w-full">
-                <JoditEditorWrapper
-                  value={formData.description}
-                  onChange={(val) => handleInputChange('description', val)}
-                  height={450}
-                  placeholder="Compose detailed state history, geography, economy, culture, and educational resources in English..."
-                />
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                    State Institute Directory Content
+                  </h2>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 border border-orange-200">
+                    /institutes/{formData.slug || 'state'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Coaching institute directory description rendered on /institutes/{formData.slug || 'state'}.
+                </p>
               </div>
             </div>
-          )}
 
-          {/* Tab 2: Hindi Description */}
-          {activeContentTab === 'description_hi' && (
-            <div className="space-y-2 animate-in fade-in duration-150">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-800">
-                  State Description (Hindi Content)
-                </label>
-                <span className="text-[11px] text-slate-400">
-                  Full rich article / guide displayed on the state portal in Hindi.
-                </span>
-              </div>
-              <div className="w-full">
-                <JoditEditorWrapper
-                  value={formData.description_hi}
-                  onChange={(val) => handleInputChange('description_hi', val)}
-                  height={450}
-                  placeholder="राज्य का इतिहास, भूगोल, सामान्य ज्ञान और प्रतियोगी परीक्षाओं की जानकारी हिन्दी में लिखें..."
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Tab 3: Job Description */}
-          {activeContentTab === 'job_description' && (
-            <div className="space-y-2 animate-in fade-in duration-150">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-800">
-                  State Job Description &amp; Employment Guidelines
-                </label>
-                <span className="text-[11px] text-slate-400">
-                  Specific state govt job opportunities, PSC notifications, and recruitment guidelines.
-                </span>
-              </div>
-              <div className="w-full">
-                <JoditEditorWrapper
-                  value={formData.job_description}
-                  onChange={(val) => handleInputChange('job_description', val)}
-                  height={450}
-                  placeholder="Write details regarding State Govt Jobs, PSC, Police Bharti, Teacher eligibility, and recruitment updates..."
-                />
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Main Grid: Card 3 - State Jobs Page Customization & Jobs SEO (/state/{slug}/jobs) */}
-      <div className="bg-white rounded-xl border border-blue-200/90 shadow-xs overflow-hidden">
-        <div className="bg-gradient-to-r from-blue-50/80 via-indigo-50/50 to-slate-50 px-5 py-3.5 border-b border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-2xs shrink-0">
-              <Briefcase size={16} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                  State Jobs Page Customization &amp; SEO
-                </h2>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
-                  /state/{formData.slug || 'state'}/jobs
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Configure the dynamic title, description, guidelines, and search engine metadata for this state's dedicated jobs portal.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 self-start sm:self-auto">
-            <button
-              type="button"
-              onClick={generateDefaultJobsSeo}
-              className="px-3 py-1.5 bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
-              title="Automatically generate recommended jobs title and SEO tags"
-            >
-              <Sparkles size={13} className="text-blue-600" />
-              <span>Auto-Suggest SEO</span>
-            </button>
             {formData.slug && (
               <a
-                href={`/state/${formData.slug}/jobs`}
+                href={`/institutes/${formData.slug}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
-                title="Preview live jobs portal in new tab"
+                className="px-3 py-1.5 bg-orange-500 hover:bg-orange-600 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer self-start sm:self-auto"
               >
                 <ExternalLink size={13} />
-                <span>Preview Jobs Page</span>
+                <span>Preview Institutes Page</span>
               </a>
             )}
           </div>
-        </div>
 
-        <div className="p-5 sm:p-6 space-y-6">
-          {/* Section 1: Page Banner Headings */}
-          <div className="space-y-4">
-            <div className="border-b border-slate-100 pb-2">
-              <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
-                <span>1. Jobs Page Banner Headings</span>
-              </h3>
-              <p className="text-[11px] text-slate-500">
-                These headlines appear prominently at the top of the state's jobs stream.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Jobs Page Main Title (H1 Headline)
-                </label>
-                <input
-                  type="text"
-                  value={formData.jobs_title || ''}
-                  onChange={(e) => handleInputChange('jobs_title', e.target.value)}
-                  placeholder={`e.g. ${formData.name || 'Uttarakhand'} Government Jobs 2026`}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-                />
-                <span className="text-[10px] text-slate-400 block mt-1">
-                  Leave empty to auto-display: <strong className="text-slate-600">{formData.name || 'State'} Government Jobs 2026</strong>
-                </span>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Jobs Page Subtitle / Short Tagline
-                </label>
-                <input
-                  type="text"
-                  value={formData.jobs_subtitle || ''}
-                  onChange={(e) => handleInputChange('jobs_subtitle', e.target.value)}
-                  placeholder={`e.g. Latest Recruitment Notifications, Online Application Forms & Vacancy Updates`}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-                />
-                <span className="text-[10px] text-slate-400 block mt-1">
-                  Displayed beneath the banner heading to give candidates quick context.
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Section 2: Jobs Page SEO Metadata */}
-          <div className="space-y-4 pt-2">
-            <div className="border-b border-slate-100 pb-2 flex items-center justify-between">
-              <div>
-                <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
-                  <Globe size={13} className="text-[#2271b1]" />
-                  <span>2. Jobs Page Search Engine Optimization (SEO &amp; Meta Tags)</span>
-                </h3>
-                <p className="text-[11px] text-slate-500">
-                  Custom meta title, meta description, and keywords specifically for Google search results on /state/{formData.slug || 'state'}/jobs.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="jobs_seo_indexing"
-                  checked={formData.jobs_seo?.allow_indexing ?? true}
-                  onChange={(e) => handleJobsSeoChange('allow_indexing', e.target.checked)}
-                  className="w-4 h-4 text-[#2271b1] rounded border-slate-300 focus:ring-[#2271b1] cursor-pointer"
-                />
-                <label htmlFor="jobs_seo_indexing" className="text-xs font-semibold text-slate-800 cursor-pointer select-none">
-                  Allow Indexing (index, follow)
-                </label>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-slate-700">Jobs Meta Title</label>
-                  <span className={`text-[10px] font-mono font-semibold ${
-                    (formData.jobs_seo?.meta_title || '').length > 65
-                      ? 'text-amber-600'
-                      : 'text-slate-400'
-                  }`}>
-                    {(formData.jobs_seo?.meta_title || '').length} / 60 chars
-                  </span>
-                </div>
-                <input
-                  type="text"
-                  value={formData.jobs_seo?.meta_title || ''}
-                  onChange={(e) => handleJobsSeoChange('meta_title', e.target.value)}
-                  placeholder={`e.g. ${formData.name || 'Uttarakhand'} Government Jobs 2026 - Latest Notifications | Education Masters`}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-                />
-                <span className="text-[10px] text-slate-400 block mt-1">
-                  Specifies the HTML &lt;title&gt; tag for the state jobs page.
-                </span>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Jobs Meta Keywords
-                </label>
-                <input
-                  type="text"
-                  value={formData.jobs_seo?.meta_keywords || ''}
-                  onChange={(e) => handleJobsSeoChange('meta_keywords', e.target.value)}
-                  placeholder={`e.g. ${formData.name || 'uttarakhand'} jobs, sarkari naukri, recruitment 2026, psc vacancy`}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-                />
-                <span className="text-[10px] text-slate-400 block mt-1">
-                  Comma-separated keywords for search engine indexing.
-                </span>
-              </div>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-semibold text-slate-700">Jobs Meta Description</label>
-                <span className={`text-[10px] font-mono font-semibold ${
-                  (formData.jobs_seo?.meta_description || '').length > 165
-                    ? 'text-amber-600'
-                    : 'text-slate-400'
-                }`}>
-                  {(formData.jobs_seo?.meta_description || '').length} / 160 chars
-                </span>
-              </div>
-              <textarea
-                rows={2}
-                value={formData.jobs_seo?.meta_description || ''}
-                onChange={(e) => handleJobsSeoChange('meta_description', e.target.value)}
-                placeholder={`e.g. Explore latest ${formData.name || 'Uttarakhand'} government jobs, recruitment notifications, admit cards, and application forms in 2026. Apply online for PSC, Police, Teaching, and State Department vacancies.`}
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none resize-none"
-              />
-              <span className="text-[10px] text-slate-400 block mt-1">
-                A compelling summary snippet (150-160 characters) displayed in search engine results.
-              </span>
-            </div>
-
-            {/* Live Google Search Result Preview Card */}
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1 text-left">
-              <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-medium">
-                <span className="w-4 h-4 rounded-full bg-blue-100 text-blue-700 text-[10px] font-bold flex items-center justify-center">
-                  G
-                </span>
-                <span className="truncate">https://educationmasters.in &gt; state &gt; {formData.slug || 'state'} &gt; jobs</span>
-              </div>
-              <div className="text-sm font-semibold text-[#1a0dab] hover:underline cursor-pointer leading-snug line-clamp-1">
-                {formData.jobs_seo?.meta_title || formData.jobs_title || `${formData.name || 'State'} Government Jobs 2026 - Latest Recruitment Notifications | Education Masters`}
-              </div>
-              <p className="text-xs text-[#4d5156] line-clamp-2 leading-relaxed">
-                {formData.jobs_seo?.meta_description ||
-                  (formData.job_description ? stripHtmlToPlainText(formData.job_description).slice(0, 160) : '') ||
-                  `Explore latest ${formData.name || 'State'} government jobs, recruitment notifications, admit cards, and application forms in 2026. Apply online for ${formData.name || 'State'} PSC, Police, Teaching, and State Department vacancies.`}
-              </p>
-            </div>
-          </div>
-
-          {/* Section 3: State Job Description & Employment Guidelines */}
-          <div className="space-y-2 pt-2">
-            <div className="border-b border-slate-100 pb-2 flex items-center justify-between">
-              <div>
-                <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
-                  <FileText size={13} className="text-[#2271b1]" />
-                  <span>3. State Job Description &amp; Employment Guidelines (Rich Content)</span>
-                </h3>
-                <p className="text-[11px] text-slate-500">
-                  Comprehensive recruitment overview, eligibility criteria, and department details displayed on /state/{formData.slug || 'state'}/jobs.
-                </p>
-              </div>
-            </div>
-
-            <div className="w-full">
-              <JoditEditorWrapper
-                value={formData.job_description}
-                onChange={(val) => handleInputChange('job_description', val)}
-                height={400}
-                placeholder={`Write recruitment details regarding ${formData.name || 'State'} Govt Jobs, State PSC, Police Recruitment, Teacher eligibility, and employment updates...`}
-              />
-            </div>
+          <div className="p-5 sm:p-6 space-y-4">
+            <RichEditorWithMedia
+              key="institute-bottom-editor"
+              label="State Coaching Institutes Bottom Content (Rich Editor)"
+              placementBadge="After Institute Cards"
+              badgeClass="bg-emerald-50 text-emerald-700 border-emerald-200"
+              hint="Independent from other State Portal tabs"
+              accentClass="text-orange-600"
+              value={instituteTab.bottom_description || ''}
+              onChange={(val) => handleTabFieldChange('institute', 'bottom_description', val)}
+              height={380}
+              placeholder={`Write coaching hub highlights, major exams prepared in ${formData.name || 'this state'}, fee guidance, and institute directory overview...`}
+              onRequestMedia={handleRequestMedia}
+            />
           </div>
         </div>
-      </div>
-
-      {/* Main Grid: Card 4 - General State Profile SEO (English & Hindi) */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-        <div
-          onClick={() => setIsSeoOpen(!isSeoOpen)}
-          className="bg-slate-50/80 px-5 py-3.5 border-b border-slate-200 flex items-center justify-between cursor-pointer select-none"
-        >
-          <div className="flex items-center gap-2">
-            <Globe size={15} className="text-[#2271b1]" />
-            <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-              Search Engine Optimization (SEO)
-            </h2>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="text-[11px] text-slate-500 font-medium hidden sm:inline">
-              Manage meta tags &amp; search indexing
-            </span>
-            {isSeoOpen ? <ChevronUp size={16} className="text-slate-500" /> : <ChevronDown size={16} className="text-slate-500" />}
-          </div>
-        </div>
-
-        {isSeoOpen && (
-          <div className="p-5 sm:p-6 space-y-5">
-            {/* Language Sub-Tabs */}
-            <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
-              <button
-                type="button"
-                onClick={() => setActiveSeoTab('en')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-                  activeSeoTab === 'en'
-                    ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <span>🇬🇧</span>
-                <span>English SEO</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveSeoTab('hi')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-                  activeSeoTab === 'hi'
-                    ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <span>🇮🇳</span>
-                <span>Hindi SEO</span>
-              </button>
-            </div>
-
-            {/* English SEO Fields */}
-            {activeSeoTab === 'en' && (
-              <div className="space-y-4 animate-in fade-in duration-150">
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    id="allow_indexing_en"
-                    checked={formData.seo?.allow_indexing ?? true}
-                    onChange={(e) => handleSeoChange('en', 'allow_indexing', e.target.checked)}
-                    className="w-4 h-4 text-[#2271b1] rounded border-slate-300 focus:ring-[#2271b1] cursor-pointer"
-                  />
-                  <label htmlFor="allow_indexing_en" className="text-xs font-semibold text-slate-800 cursor-pointer">
-                    Allow search engines to index this state page (index, follow)
-                  </label>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-700">Meta Title (English)</label>
-                    <span className="text-[10px] text-slate-400">
-                      {(formData.seo?.meta_title || '').length} / 60 chars
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    value={formData.seo?.meta_title || ''}
-                    onChange={(e) => handleSeoChange('en', 'meta_title', e.target.value)}
-                    placeholder="e.g. Uttarakhand GK, Govt Jobs & Mock Test Series - Education Masters"
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Meta Keywords (English)
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.seo?.meta_keywords || ''}
-                    onChange={(e) => handleSeoChange('en', 'meta_keywords', e.target.value)}
-                    placeholder="e.g. uttarakhand gk, uttarakhand govt jobs, ukpsc mcq, uksssc"
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-                  />
-                  <span className="text-[10px] text-slate-400 block mt-0.5">Comma-separated keyword list</span>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-700">Meta Description (English)</label>
-                    <span className="text-[10px] text-slate-400">
-                      {(formData.seo?.meta_description || '').length} / 160 chars
-                    </span>
-                  </div>
-                  <textarea
-                    rows={2}
-                    value={formData.seo?.meta_description || ''}
-                    onChange={(e) => handleSeoChange('en', 'meta_description', e.target.value)}
-                    placeholder="Brief description for search engine snippet..."
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none resize-none"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Hindi SEO Fields */}
-            {activeSeoTab === 'hi' && (
-              <div className="space-y-4 animate-in fade-in duration-150">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-700">Meta Title (Hindi)</label>
-                    <span className="text-[10px] text-slate-400">
-                      {(formData.seo_hi?.meta_title || '').length} / 60 chars
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    value={formData.seo_hi?.meta_title || ''}
-                    onChange={(e) => handleSeoChange('hi', 'meta_title', e.target.value)}
-                    placeholder="e.g. उत्तराखंड सामान्य ज्ञान, सरकारी नौकरी एवं मॉक टेस्ट"
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Meta Keywords (Hindi)
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.seo_hi?.meta_keywords || ''}
-                    onChange={(e) => handleSeoChange('hi', 'meta_keywords', e.target.value)}
-                    placeholder="e.g. उत्तराखंड जीके, यूकेपीएससी, उत्तराखंड जॉब्स"
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none"
-                  />
-                  <span className="text-[10px] text-slate-400 block mt-0.5">अल्पविराम द्वारा अलग किए गए कीवर्ड्स</span>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-700">Meta Description (Hindi)</label>
-                    <span className="text-[10px] text-slate-400">
-                      {(formData.seo_hi?.meta_description || '').length} / 160 chars
-                    </span>
-                  </div>
-                  <textarea
-                    rows={2}
-                    value={formData.seo_hi?.meta_description || ''}
-                    onChange={(e) => handleSeoChange('hi', 'meta_description', e.target.value)}
-                    placeholder="सर्च इंजन स्निपेट के लिए विवरण..."
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:border-[#2271b1] focus:outline-none resize-none"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+      )}
 
       {/* Floating Bottom Action Bar */}
       <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
@@ -1188,9 +1169,9 @@ export default function StateEditorForm({ stateId = null, isEdit = false }) {
       {mediaModalOpen && (
         <MediaLibraryModal
           isOpen={mediaModalOpen}
-          onClose={() => setMediaModalOpen(false)}
+          onClose={handleCloseMediaModal}
           onSelect={handleImageSelect}
-          targetType="featured"
+          targetType={mediaModalType}
         />
       )}
     </div>

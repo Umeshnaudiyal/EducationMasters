@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 
 export const metadata = {
-  title: 'Disclaimer & DMCA Copyright Policy | Education Masters',
+  title: 'Disclaimer & DMCA Copyright Policy',
   description:
     'Official Disclaimer, DMCA Copyright Policy, and Non-Governmental Entity Notice for EducationMasters.in. Learn about our content sourcing, copyright removal process, and user advisory.',
   keywords:
@@ -42,7 +42,7 @@ export const metadata = {
     canonical: 'https://educationmasters.in/disclaimer/',
   },
   openGraph: {
-    title: 'Disclaimer & DMCA Policy | Education Masters',
+    title: 'Disclaimer & DMCA Policy',
     description:
       'Official Disclaimer and Copyright Protection Guidelines for EducationMasters.in. Sourced educational data, DMCA notice submission, and platform advisories.',
     url: 'https://educationmasters.in/disclaimer/',
@@ -51,7 +51,7 @@ export const metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Disclaimer & DMCA Policy | Education Masters',
+    title: 'Disclaimer & DMCA Policy',
     description:
       'Official Disclaimer, DMCA Policy, and Educational Content Advisory for EducationMasters.in.',
   },
@@ -75,7 +75,7 @@ export default function DisclaimerPage() {
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'WebPage',
-    name: 'Disclaimer & DMCA Policy - Education Masters',
+    name: 'Disclaimer & DMCA Policy',
     description:
       'Official Disclaimer, DMCA Copyright Takedown Procedure, and Non-Governmental Notice of EducationMasters.in.',
     url: 'https://educationmasters.in/disclaimer/',
@@ -125,7 +125,7 @@ export default function DisclaimerPage() {
               <span>Official Legal Disclaimer &amp; DMCA Copyright Policy</span>
             </div>
 
-            <h1 className="text-2xl sm:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
+            <h1 className="text-2xl sm:text-4xl font-bold text-slate-900 tracking-tight leading-tight">
               Disclaimer (DMCA)
             </h1>
 
@@ -444,7 +444,7 @@ export default function DisclaimerPage() {
               <div className="bg-gradient-to-r from-blue-50 via-sky-50 to-indigo-50 border-2 border-blue-300/80 rounded-2xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div className="space-y-1 text-center sm:text-left">
                   <div className="text-xs font-bold uppercase tracking-wider text-blue-700">Official DMCA Grievance Email</div>
-                  <div className="text-lg sm:text-xl font-extrabold text-blue-950 font-mono">contact@educationmasters.in</div>
+                  <div className="text-lg sm:text-xl font-bold text-blue-950 font-mono">contact@educationmasters.in</div>
                   <div className="text-[11px] text-slate-600">Subject Line: &ldquo;DMCA Takedown Request - [Specific Topic/URL]&rdquo;</div>
                 </div>
 

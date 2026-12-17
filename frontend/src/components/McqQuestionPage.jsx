@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import Header from '@/components/Header';
 import LiveTicker from '@/components/LiveTicker';
@@ -11,12 +11,72 @@ import { useAuthModal } from '@/context/AuthModalContext';
 import { useToast } from '@/context/ToastContext';
 import { getImageUrl } from '@/utils/image';
 import {
+  StateTabFeaturedBanner,
+  StateTabTopDescription,
+  formatEditorRichHtml,
+} from '@/components/state/StateTabContentBlocks';
+import {
   SUBJECTS_LIST,
   STATES_LIST,
   EXAMS_LIST,
   getTaxonomyInfo,
+  getStateExamTaxonomyInfo,
+  getStateTopicTaxonomyInfo,
+  getSubjectComboTaxonomyInfo,
+  buildSubjectMcqUrl,
+  fetchMcqPageSeo,
 } from '@/utils/mcqTaxonomies';
+
+const SUBJECT_TAXONOMY_TYPES = new Set([
+  'subject',
+  'subject_state',
+  'subject_topic',
+  'subject_state_topic',
+]);
+
+const isSubjectTaxonomy = (type) => SUBJECT_TAXONOMY_TYPES.has(type);
+
+const resolveClientTaxonomy = ({
+  taxInfo,
+  slug,
+  stateSlug,
+  examSlug,
+  topicSlug,
+  language,
+  questionCount,
+}) => {
+  if (stateSlug) {
+    return getSubjectComboTaxonomyInfo({
+      subjectSlug: slug,
+      stateSlug,
+      topicSlug,
+      language,
+      questionCount,
+    });
+  }
+  if (topicSlug) {
+    const isKnownState = STATES_LIST.some((s) => s.slug === String(slug || '').toLowerCase());
+    if (!isKnownState) {
+      return getSubjectComboTaxonomyInfo({
+        subjectSlug: slug,
+        topicSlug,
+        language,
+        questionCount,
+      });
+    }
+    return getStateTopicTaxonomyInfo(slug, topicSlug, language, questionCount);
+  }
+  if (examSlug) {
+    return getStateExamTaxonomyInfo(slug, examSlug, language, questionCount);
+  }
+  if (taxInfo && taxInfo.language === language) {
+    return taxInfo;
+  }
+  return getTaxonomyInfo(slug, language, questionCount);
+};
 import EduAiAnalysisModal from '@/components/EduAiAnalysisModal';
+import DynamicAdSlot from '@/components/DynamicAdSlot';
+import SidebarTopSquareAd from '@/components/SidebarTopSquareAd';
 import {
   ChevronRight,
   ChevronDown,
@@ -28,7 +88,6 @@ import {
   EyeOff,
   BookOpen,
   Send,
-  MessageCircle,
   Globe,
   Briefcase,
   Layers,
@@ -55,6 +114,7 @@ import {
   Copy,
   Flag,
   Loader2,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
   AnimatedClock,
@@ -95,36 +155,170 @@ const formatShortDate = (dateStr) => {
   }
 };
 
+// Professional Exam Hierarchy & Priority Sorting for Clean Presentation
+const EXAM_TIER_PRIORITIES = [
+  // Tier 1: Union Civil Services & Defence Officers
+  { match: /^(ias|upsc|civil\s*services|nda|cds|cse)/i, tier: 10 },
+  // Tier 2: State Public Service Commissions (PCS)
+  { match: /(^|\b)(pcs|ukpsc|uppsc|bpsc|mppsc|rpsc|hpsc|jpsc|ras|ro\s*aro)(\b|$)/i, tier: 20 },
+  { match: /(^|\b)(lower\s*pcs)(\b|$)/i, tier: 25 },
+  // Tier 3: National Staff Selection Commission (SSC)
+  { match: /(^|\b)(ssc|cgl|chsl|cpo|mts|ssc\s*gd)(\b|$)/i, tier: 30 },
+  // Tier 4: Banking & Financial Institutions
+  { match: /(^|\b)(bank\s*po|sbi|ibps|rbi)(\b|$)/i, tier: 40 },
+  { match: /(^|\b)(bank\s*special|bank\s*clerk|bank)(\b|$)/i, tier: 45 },
+  // Tier 5: Railways (RRB)
+  { match: /(^|\b)(railway|rrb|ntpc|alp)(\b|$)/i, tier: 50 },
+  { match: /(^|\b)(group\s*d)(\b|$)/i, tier: 55 },
+  // Tier 6: Teaching & Eligibility
+  { match: /(^|\b)(ctet|utet|tet|net|set|b\.?\s*ed|d\.?el\.?ed)(\b|$)/i, tier: 60 },
+  // Tier 7: State Subordinate Services (Group C / VDO / Lekhpal / Patwari)
+  { match: /(^|\b)(group\s*c|uksssc|upsssc|vdo|vpdo|patwari|lekhpal)(\b|$)/i, tier: 70 },
+  // Tier 8: Police & Uniformed Forces
+  { match: /(^|\b)(police|sub\s*inspector|si|constable|jail\s*warden)(\b|$)/i, tier: 80 },
+  // Tier 9: University Entrance / Higher Aptitude
+  { match: /(^|\b)(cuet|cat|mat|clat|neet|jee)(\b|$)/i, tier: 90 },
+];
+
+const getExamPriority = (examName) => {
+  const clean = String(examName || '').trim();
+  for (const entry of EXAM_TIER_PRIORITIES) {
+    if (entry.match.test(clean)) return entry.tier;
+  }
+  return 100;
+};
+
+const sortExamsInProfessionalOrder = (examList) => {
+  return [...examList].sort((a, b) => {
+    const pA = getExamPriority(a);
+    const pB = getExamPriority(b);
+    if (pA !== pB) return pA - pB;
+    return String(a).localeCompare(String(b));
+  });
+};
+
+const sortYearsDescending = (yearList) => {
+  return [...yearList].sort((a, b) => {
+    const numA = parseInt(String(a).match(/\d{4}/)?.[0] || '0', 10);
+    const numB = parseInt(String(b).match(/\d{4}/)?.[0] || '0', 10);
+    if (numA && numB) return numB - numA;
+    return String(b).localeCompare(String(a));
+  });
+};
+
 export default function McqQuestionPage({
   initialSlug = 'general-knowledge',
   initialSubjectName = 'General Knowledge',
+  initialStateSlug = '',
+  initialExamSlug = '',
+  initialTopicSlug = '',
+  initialLanguage = 'English',
+  taxInfo = null,
+  seoOverride: initialSeoOverride = null,
+  initialQuestionCount = 0,
+  hideHeaderFooter = false,
 }) {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const { data: session } = useSession();
   const { openAuthModal } = useAuthModal();
   const { showToast } = useToast();
 
-  const currentPageParam = parseInt(searchParams.get('page') || '1', 10);
-  const langParam = searchParams.get('lang') || 'English';
+  // Constants for buffered questions loading: fetch 50, show 28 initially, load 28 more per click
+  const BATCH_SIZE = 50;
+  const INITIAL_VISIBLE = 28;
+  const STEP_VISIBLE = 28;
 
   const [currentSlug, setCurrentSlug] = useState(initialSlug);
-  const [taxonomy, setTaxonomy] = useState(() => getTaxonomyInfo(initialSlug));
-  const [language, setLanguage] = useState(langParam);
-  const [page, setPage] = useState(currentPageParam);
-  const [pageSize] = useState(28);
+  const [language, setLanguage] = useState(initialLanguage);
+  const [prevInitialLanguage, setPrevInitialLanguage] = useState(initialLanguage);
+  const [seoOverride, setSeoOverride] = useState(initialSeoOverride);
+  const [totalQuestions, setTotalQuestions] = useState(Number(initialQuestionCount) || 0);
 
-  const [questions, setQuestions] = useState([]);
-  const [totalQuestions, setTotalQuestions] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
+  // Sync language state cleanly without synchronous effect warnings
+  if (initialLanguage !== prevInitialLanguage) {
+    setPrevInitialLanguage(initialLanguage);
+    setLanguage(initialLanguage);
+  }
+
+  const [prevTaxInfo, setPrevTaxInfo] = useState(taxInfo);
+  const [prevInitialSlug, setPrevInitialSlug] = useState(initialSlug);
+  const [prevInitialStateSlug, setPrevInitialStateSlug] = useState(initialStateSlug);
+  const [prevInitialTopicSlug, setPrevInitialTopicSlug] = useState(initialTopicSlug);
+  const [prevInitialExamSlug, setPrevInitialExamSlug] = useState(initialExamSlug);
+
+  const [taxonomy, setTaxonomy] = useState(() =>
+    resolveClientTaxonomy({
+      taxInfo,
+      slug: initialSlug,
+      stateSlug: initialStateSlug,
+      examSlug: initialExamSlug,
+      topicSlug: initialTopicSlug,
+      language: initialLanguage,
+      questionCount: initialQuestionCount,
+    })
+  );
+
+  // Re-sync taxonomy & overrides whenever navigation passes new props
+  if (
+    taxInfo !== prevTaxInfo ||
+    initialSlug !== prevInitialSlug ||
+    initialStateSlug !== prevInitialStateSlug ||
+    initialTopicSlug !== prevInitialTopicSlug ||
+    initialExamSlug !== prevInitialExamSlug
+  ) {
+    setPrevTaxInfo(taxInfo);
+    setPrevInitialSlug(initialSlug);
+    setPrevInitialStateSlug(initialStateSlug);
+    setPrevInitialTopicSlug(initialTopicSlug);
+    setPrevInitialExamSlug(initialExamSlug);
+
+    const nextTax = resolveClientTaxonomy({
+      taxInfo,
+      slug: initialSlug,
+      stateSlug: initialStateSlug,
+      examSlug: initialExamSlug,
+      topicSlug: initialTopicSlug,
+      language: initialLanguage,
+      questionCount: initialQuestionCount,
+    });
+
+    setTaxonomy(nextTax);
+    setCurrentSlug(initialSlug);
+    setSeoOverride(initialSeoOverride);
+    setTotalQuestions(Number(initialQuestionCount) || 0);
+  }
+
+  // Buffered questions management: fetch 50 by default, display 28 initially
+  const [allQuestions, setAllQuestions] = useState([]);
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE);
+  const [siteTotalCount, setSiteTotalCount] = useState(11300);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [apiPage, setApiPage] = useState(1);
+  const [newlyLoadedStartIndex, setNewlyLoadedStartIndex] = useState(0);
+
+  // The slice of questions currently visible to the student
+  const questions = useMemo(() => {
+    return allQuestions.slice(0, visibleCount);
+  }, [allQuestions, visibleCount]);
   const [expiringJobs, setExpiringJobs] = useState([]);
   const [loadingJobs, setLoadingJobs] = useState(true);
   const [rightTab, setRightTab] = useState('expiring');
 
-  const [openSubjects, setOpenSubjects] = useState(false);
-  const [openStates, setOpenStates] = useState(false);
-  const [openExams, setOpenExams] = useState(false);
+  // Exclusive Single-Accordion Filter ('subject' | 'state' | 'exam' | null)
+  // By default, subjectwise is open (or matches current taxonomy if state/exam)
+  const [activeAccordion, setActiveAccordion] = useState(() => {
+    const tax = taxInfo || getTaxonomyInfo(initialSlug);
+    return tax?.type === 'state' || tax?.type === 'state_exam' || tax?.type === 'state_topic'
+      ? 'state'
+      : tax?.type === 'exam'
+        ? 'exam'
+        : 'subject';
+  });
+
+  const toggleAccordion = (type) => {
+    setActiveAccordion((prev) => (prev === type ? null : type));
+  };
   const [showMoreIntro, setShowMoreIntro] = useState(false);
 
   const [subjectSearch, setSubjectSearch] = useState('');
@@ -157,6 +351,12 @@ export default function McqQuestionPage({
   const [newCommentText, setNewCommentText] = useState('');
   const [questionComments, setQuestionComments] = useState({});
   const [shareUrl, setShareUrl] = useState('');
+  const [zoomedImage, setZoomedImage] = useState(null);
+
+  // Deterministic random seed per visitor session for state pages (ensures smooth pagination without duplicates)
+  const [sessionSeed] = useState(() => Math.floor(Math.random() * 90000) + 10000);
+  const [stateTopics, setStateTopics] = useState([]);
+  const [subjectTopics, setSubjectTopics] = useState([]);
 
   // 🚩 Question Report Modal State
   const [reportingQuestion, setReportingQuestion] = useState(null);
@@ -184,6 +384,67 @@ export default function McqQuestionPage({
       if (saved) setSavedQuestions(JSON.parse(saved));
     } catch (err) { }
   }, []);
+
+  // Fetch topics available for this state (powers the Topic filter pill on state MCQ pages)
+  useEffect(() => {
+    const isStateTaxonomy =
+      taxonomy?.type === 'state' ||
+      taxonomy?.type === 'state_exam' ||
+      taxonomy?.type === 'state_topic';
+    if (!isStateTaxonomy) return;
+
+    const targetState = taxonomy?.stateSlug || currentSlug;
+    if (!targetState) return;
+
+    let isMounted = true;
+    fetch(`${BACKEND_URL}/apis/v1/states/${targetState}/topics`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (isMounted && data?.success && Array.isArray(data.data)) {
+          setStateTopics(data.data);
+        }
+      })
+      .catch((err) => {
+        console.warn('Could not fetch state topics:', err);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [taxonomy?.type, taxonomy?.stateSlug, currentSlug]);
+
+  // Fetch topics available for this Subject (optionally scoped by State)
+  useEffect(() => {
+    if (!isSubjectTaxonomy(taxonomy?.type)) return;
+
+    const targetSubject = taxonomy?.subjectSlug || currentSlug;
+    if (!targetSubject) return;
+
+    let isMounted = true;
+    const params = new URLSearchParams({
+      limit: '150',
+      subject: targetSubject,
+      includeQuestionTopics: 'true',
+    });
+    if (taxonomy?.stateSlug) {
+      params.set('state', taxonomy.stateSlug);
+    }
+
+    fetch(`${BACKEND_URL}/apis/v1/topics?${params.toString()}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (isMounted && data?.success && Array.isArray(data.data)) {
+          setSubjectTopics(data.data);
+        }
+      })
+      .catch((err) => {
+        console.warn('Could not fetch subject topics:', err);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [taxonomy?.type, taxonomy?.subjectSlug, taxonomy?.stateSlug, currentSlug]);
 
   // Handle ESC key to exit Fullscreen Mode
   useEffect(() => {
@@ -296,32 +557,107 @@ export default function McqQuestionPage({
     }
   };
 
-  // Hydration-safe share URL resolution
+  // Hydration-safe share URL resolution & defensive query cleanup
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      setShareUrl(window.location.href);
+      if (window.location.search) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+      setShareUrl(`${window.location.origin}${window.location.pathname}`);
     }
-  }, [currentSlug, page]);
+  }, [currentSlug, visibleCount]);
 
   // Reactive sync when route parameter or initialSlug changes
   useEffect(() => {
     if (initialSlug && initialSlug !== currentSlug) {
       setCurrentSlug(initialSlug);
-      setPage(1);
+      setVisibleCount(INITIAL_VISIBLE);
+      setNewlyLoadedStartIndex(0);
+      setShowMoreIntro(false);
     }
-  }, [initialSlug]);
+  }, [initialSlug, currentSlug]);
 
-  // Update taxonomy dynamically whenever slug changes
+  // Reset introduction collapse state whenever category or language changes
   useEffect(() => {
-    const tax = getTaxonomyInfo(currentSlug);
+    setShowMoreIntro(false);
+  }, [currentSlug, language]);
+
+  // Update taxonomy dynamically whenever currentSlug, language, or question count changes
+  useEffect(() => {
+    const isCurrentRouteSlug = currentSlug === initialSlug;
+    const tax = resolveClientTaxonomy({
+      taxInfo: isCurrentRouteSlug ? taxInfo : null,
+      slug: currentSlug,
+      stateSlug: isCurrentRouteSlug ? initialStateSlug : '',
+      examSlug: isCurrentRouteSlug ? initialExamSlug : '',
+      topicSlug: isCurrentRouteSlug ? initialTopicSlug : '',
+      language,
+      questionCount: totalQuestions,
+    });
     setTaxonomy(tax);
-  }, [currentSlug]);
+    if (tax?.type === 'state' || tax?.type === 'state_exam' || tax?.type === 'state_topic') {
+      setActiveAccordion('state');
+    } else if (tax?.type === 'exam') {
+      setActiveAccordion('exam');
+    } else {
+      setActiveAccordion('subject');
+    }
+  }, [
+    currentSlug,
+    language,
+    totalQuestions,
+    initialSlug,
+    initialStateSlug,
+    initialExamSlug,
+    initialTopicSlug,
+    taxInfo,
+  ]);
+
+  // Fetch dynamic SEO override from backend when category or language changes
+  useEffect(() => {
+    let isMounted = true;
+    const loadDynamicSeo = async () => {
+      try {
+        const isSubjectRoute = isSubjectTaxonomy(taxonomy?.type);
+        const seoData = await fetchMcqPageSeo({
+          slug: currentSlug,
+          language,
+          type: taxonomy?.type,
+          subjectSlug: isSubjectRoute ? (taxonomy?.subjectSlug || currentSlug) : undefined,
+          stateSlug: taxonomy?.stateSlug,
+          examSlug: taxonomy?.examSlug,
+          topicSlug: taxonomy?.topicSlug,
+        });
+        if (!isMounted) return;
+        if (seoData?.seo) {
+          setSeoOverride(seoData.seo);
+        } else {
+          setSeoOverride(null);
+        }
+        if (typeof seoData?.question_count === 'number' && seoData.question_count > 0) {
+          setTotalQuestions((prev) => (prev > 0 ? prev : seoData.question_count));
+        }
+      } catch (err) {
+        console.warn('Error fetching dynamic MCQ page SEO:', err);
+      }
+    };
+    loadDynamicSeo();
+    return () => { isMounted = false; };
+  }, [
+    currentSlug,
+    language,
+    taxonomy?.type,
+    taxonomy?.subjectSlug,
+    taxonomy?.stateSlug,
+    taxonomy?.examSlug,
+    taxonomy?.topicSlug,
+  ]);
 
   // Dynamic Browser Tab Title & Meta SEO Update
   useEffect(() => {
     if (typeof document !== 'undefined') {
-      const qCountPrefix = totalQuestions > 0 ? `${totalQuestions}+ ` : '3800+ ';
-      document.title = `${qCountPrefix}${taxonomy.name} Questions | GK Questions MCQ | gk mcq questions with answers in ${language}`;
+      const metaTitle = seoOverride?.meta_title || taxonomy.title;
+      document.title = metaTitle;
 
       // Update meta description
       let metaDesc = document.querySelector('meta[name="description"]');
@@ -330,7 +666,7 @@ export default function McqQuestionPage({
         metaDesc.name = 'description';
         document.head.appendChild(metaDesc);
       }
-      metaDesc.setAttribute('content', taxonomy.description);
+      metaDesc.setAttribute('content', seoOverride?.meta_description || taxonomy.description);
 
       // Update canonical link
       let canonical = document.querySelector('link[rel="canonical"]');
@@ -339,73 +675,279 @@ export default function McqQuestionPage({
         canonical.rel = 'canonical';
         document.head.appendChild(canonical);
       }
-      const canonicalUrl = taxonomy.type === 'state'
-        ? `https://educationmasters.in/state/${currentSlug}/mcq-questions/`
-        : `https://educationmasters.in/${currentSlug}/mcq-questions/`;
+      const isHindi = language === 'Hindi';
+      const defaultPath = isSubjectTaxonomy(taxonomy.type)
+        ? buildSubjectMcqUrl({
+          subjectSlug: taxonomy.subjectSlug || currentSlug,
+          stateSlug: taxonomy.stateSlug || '',
+          topicSlug: taxonomy.topicSlug || '',
+          language,
+        })
+        : taxonomy.type === 'state_topic'
+          ? (isHindi
+            ? `/state/${taxonomy.stateSlug || currentSlug}/${taxonomy.topicSlug}/hindi-language/mcq-questions`
+            : `/state/${taxonomy.stateSlug || currentSlug}/${taxonomy.topicSlug}/mcq-questions`)
+          : taxonomy.type === 'state_exam'
+            ? (isHindi
+              ? `/state/${taxonomy.stateSlug || currentSlug}/${taxonomy.examSlug}/hindi-language/mcq-questions`
+              : `/state/${taxonomy.stateSlug || currentSlug}/${taxonomy.examSlug}/mcq-questions`)
+            : taxonomy.type === 'state'
+              ? (isHindi
+                ? `/state/${currentSlug}/hindi-language/mcq-questions`
+                : `/state/${currentSlug}/mcq-questions`)
+              : (isHindi
+                ? `/${currentSlug}/hindi-language/mcq-questions`
+                : `/${currentSlug}/mcq-questions`);
+      const canonicalUrl = seoOverride?.canonical_url || `https://educationmasters.in${defaultPath}/`;
       canonical.setAttribute('href', canonicalUrl);
     }
-  }, [taxonomy, currentSlug, totalQuestions, language]);
+  }, [taxonomy, currentSlug, totalQuestions, language, seoOverride]);
 
-  const handleSelectTaxonomy = (targetSlug, targetType) => {
-    setIsMobileFilterOpen(false);
-    if (targetSlug === currentSlug) return;
-    setCurrentSlug(targetSlug);
-    setPage(1);
+  const handleToggleLanguage = (targetLang) => {
+    const nextLang = targetLang || (language === 'English' ? 'Hindi' : 'English');
+    setLanguage(nextLang);
+    setVisibleCount(INITIAL_VISIBLE);
+    setNewlyLoadedStartIndex(0);
     setUserAnswers({});
     setRevealedAnswers({});
-    const targetTax = getTaxonomyInfo(targetSlug);
-    const type = targetType || targetTax.type;
-    if (type === 'state') {
-      router.push(`/state/${targetSlug}/mcq-questions`);
+
+    const targetSlug = currentSlug || 'general-knowledge';
+    if (isSubjectTaxonomy(taxonomy.type)) {
+      router.push(
+        buildSubjectMcqUrl({
+          subjectSlug: taxonomy.subjectSlug || targetSlug,
+          stateSlug: taxonomy.stateSlug || '',
+          topicSlug: taxonomy.topicSlug || '',
+          language: nextLang,
+        })
+      );
+      return;
+    }
+
+    const isState = taxonomy.type === 'state';
+    const isStateExam = taxonomy.type === 'state_exam';
+    const isStateTopic = taxonomy.type === 'state_topic';
+
+    if (nextLang === 'Hindi') {
+      if (isStateTopic && (taxonomy.stateSlug || currentSlug) && taxonomy.topicSlug) {
+        router.push(`/state/${taxonomy.stateSlug || currentSlug}/${taxonomy.topicSlug}/hindi-language/mcq-questions`);
+      } else if (isStateExam && taxonomy.stateSlug && taxonomy.examSlug) {
+        router.push(`/state/${taxonomy.stateSlug}/${taxonomy.examSlug}/hindi-language/mcq-questions`);
+      } else if (isState) {
+        router.push(`/state/${targetSlug}/hindi-language/mcq-questions`);
+      } else {
+        router.push(`/${targetSlug}/hindi-language/mcq-questions`);
+      }
     } else {
-      router.push(`/${targetSlug}/mcq-questions`);
+      if (isStateTopic && (taxonomy.stateSlug || currentSlug) && taxonomy.topicSlug) {
+        router.push(`/state/${taxonomy.stateSlug || currentSlug}/${taxonomy.topicSlug}/mcq-questions`);
+      } else if (isStateExam && taxonomy.stateSlug && taxonomy.examSlug) {
+        router.push(`/state/${taxonomy.stateSlug}/${taxonomy.examSlug}/mcq-questions`);
+      } else if (isState) {
+        router.push(`/state/${targetSlug}/mcq-questions`);
+      } else {
+        router.push(`/${targetSlug}/mcq-questions`);
+      }
     }
   };
 
+  const handleSelectTaxonomy = (targetSlug, targetType) => {
+    setIsMobileFilterOpen(false);
+    if (targetSlug === currentSlug && !taxonomy?.stateSlug && !taxonomy?.topicSlug) return;
+    setCurrentSlug(targetSlug);
+    setVisibleCount(INITIAL_VISIBLE);
+    setNewlyLoadedStartIndex(0);
+    setUserAnswers({});
+    setRevealedAnswers({});
+    const targetTax = getTaxonomyInfo(targetSlug, language);
+    const type = targetType || targetTax.type;
+    const isHindi = language === 'Hindi';
+    if (type === 'state') {
+      router.push(isHindi ? `/state/${targetSlug}/hindi-language/mcq-questions` : `/state/${targetSlug}/mcq-questions`);
+    } else if (type === 'subject' && isSubjectTaxonomy(taxonomy?.type) && taxonomy?.stateSlug) {
+      router.push(
+        buildSubjectMcqUrl({
+          subjectSlug: targetSlug,
+          stateSlug: taxonomy.stateSlug,
+          language,
+        })
+      );
+    } else {
+      router.push(isHindi ? `/${targetSlug}/hindi-language/mcq-questions` : `/${targetSlug}/mcq-questions`);
+    }
+  };
+
+  // Helper to fetch questions batch from API
+  const fetchQuestionsBatch = useCallback(async (pageNum, limit = BATCH_SIZE) => {
+    try {
+      const queryParams = new URLSearchParams({
+        page: String(pageNum),
+        limit: String(limit),
+      });
+
+      if (taxonomy.type === 'state_topic') {
+        queryParams.set('state', taxonomy.stateSlug || taxonomy.slug);
+        queryParams.set('topic', taxonomy.topicSlug);
+      } else if (taxonomy.type === 'state_exam') {
+        queryParams.set('state', taxonomy.stateSlug || taxonomy.slug);
+        queryParams.set('exam', taxonomy.examSlug);
+      } else if (taxonomy.type === 'exam') {
+        queryParams.set('exam', taxonomy.rawName || taxonomy.slug);
+      } else if (taxonomy.type === 'state') {
+        queryParams.set('state', taxonomy.rawName || taxonomy.slug);
+      } else if (isSubjectTaxonomy(taxonomy.type)) {
+        queryParams.set('subject', taxonomy.subjectSlug || taxonomy.slug);
+        if (taxonomy.stateSlug) {
+          queryParams.set('state', taxonomy.stateSlug);
+        }
+        if (taxonomy.topicSlug) {
+          queryParams.set('topic', taxonomy.topicSlug);
+        }
+      } else {
+        queryParams.set('subject', taxonomy.slug);
+      }
+
+      // Random order for state pages (state, state exam, and state topic)
+      if (taxonomy.type === 'state' || taxonomy.type === 'state_exam' || taxonomy.type === 'state_topic') {
+        queryParams.set('sort', 'random');
+        queryParams.set('seed', String(sessionSeed));
+      }
+
+      if (language && language !== 'all') {
+        queryParams.set('language', language);
+      }
+
+      const res = await fetch(`${BACKEND_URL}/apis/v1/questions?${queryParams.toString()}`);
+      const data = await res.json();
+      return data;
+    } catch (err) {
+      console.error('Error fetching questions batch:', err);
+      return null;
+    }
+  }, [taxonomy, language, sessionSeed]);
+
+  const isPrefetchingRef = useRef(false);
+
+  // Initial load: Fetch 50 questions, display 28 initially, prefetch next 50 in background
   useEffect(() => {
     let isMounted = true;
-    const fetchQuestions = async () => {
+    const loadInitialBatch = async () => {
       setLoading(true);
+      setAllQuestions([]);
+      setVisibleCount(INITIAL_VISIBLE);
+      setApiPage(1);
+      setNewlyLoadedStartIndex(0);
+
       try {
-        const queryParams = new URLSearchParams({
-          page: String(page),
-          limit: String(pageSize),
-        });
+        const data = await fetchQuestionsBatch(1, BATCH_SIZE);
+        if (!isMounted || !data?.success) return;
 
-        // Pass appropriate filter based on whether it's an exam, state, or subject
-        if (taxonomy.type === 'exam') {
-          queryParams.set('exam', taxonomy.rawName || taxonomy.slug);
-        } else if (taxonomy.type === 'state') {
-          queryParams.set('state', taxonomy.rawName || taxonomy.slug);
-        } else {
-          queryParams.set('subject', taxonomy.slug);
+        const fetchedItems = data.data || [];
+        const total = typeof data.pagination?.total === 'number'
+          ? data.pagination.total
+          : fetchedItems.length;
+
+        setAllQuestions(fetchedItems);
+        setTotalQuestions(total);
+        if (data.counts?.all) {
+          setSiteTotalCount(data.counts.all);
         }
+        setVisibleCount(Math.min(INITIAL_VISIBLE, total));
 
-        if (language && language !== 'all') {
-          queryParams.set('language', language);
-        }
-
-        const res = await fetch(`${BACKEND_URL}/apis/v1/questions?${queryParams.toString()}`);
-        const data = await res.json();
-
-        if (isMounted && data.success) {
-          setQuestions(data.data || []);
-          const total = data.pagination?.total || data.counts?.all || 0;
-          setTotalQuestions(total);
-          setTotalPages(data.pagination?.pages || Math.ceil(total / pageSize) || 1);
+        // Background prefetch next 50 if more exist to ensure zero-latency Load More
+        if (fetchedItems.length < total) {
+          isPrefetchingRef.current = true;
+          fetchQuestionsBatch(2, BATCH_SIZE).then((nextData) => {
+            if (isMounted && nextData?.success && Array.isArray(nextData.data)) {
+              setAllQuestions((prev) => {
+                const existingIds = new Set(prev.map((q, i) => q._id || q.sql_id || i));
+                const uniqueNew = nextData.data.filter((q, i) => !existingIds.has(q._id || q.sql_id || i));
+                return [...prev, ...uniqueNew];
+              });
+              setApiPage(2);
+            }
+          }).catch((err) => {
+            console.warn('Background prefetch error:', err);
+          }).finally(() => {
+            isPrefetchingRef.current = false;
+          });
         }
       } catch (err) {
-        console.error('Error loading questions:', err);
+        console.error('Error loading initial questions:', err);
       } finally {
         if (isMounted) setLoading(false);
       }
     };
 
-    fetchQuestions();
+    loadInitialBatch();
+
     return () => {
       isMounted = false;
     };
-  }, [taxonomy, currentSlug, page, language, pageSize]);
+  }, [taxonomy, currentSlug, language, fetchQuestionsBatch]);
+
+  // Load More: Reveals next 28 questions with smooth animation; answers and performance stats are preserved
+  const handleLoadMore = async () => {
+    if (loadingMore || visibleCount >= totalQuestions) return;
+
+    const nextVisible = Math.min(visibleCount + STEP_VISIBLE, totalQuestions);
+    setNewlyLoadedStartIndex(visibleCount);
+
+    // If buffer already has enough questions loaded:
+    if (allQuestions.length >= nextVisible) {
+      setVisibleCount(nextVisible);
+
+      // Check if buffer is running low (< 28 remaining) and fetch next 50 in background
+      const bufferRemaining = allQuestions.length - nextVisible;
+      if (bufferRemaining < STEP_VISIBLE && allQuestions.length < totalQuestions && !isPrefetchingRef.current) {
+        isPrefetchingRef.current = true;
+        const nextPage = apiPage + 1;
+        fetchQuestionsBatch(nextPage, BATCH_SIZE).then((nextData) => {
+          if (nextData?.success && Array.isArray(nextData.data)) {
+            setAllQuestions((prev) => {
+              const existingIds = new Set(prev.map((q, i) => q._id || q.sql_id || i));
+              const uniqueNew = nextData.data.filter((q, i) => !existingIds.has(q._id || q.sql_id || i));
+              return [...prev, ...uniqueNew];
+            });
+            setApiPage(nextPage);
+          }
+        }).catch((err) => {
+          console.warn('Buffer prefetch error:', err);
+        }).finally(() => {
+          isPrefetchingRef.current = false;
+        });
+      }
+      return;
+    }
+
+    // If buffer needs immediate replenishment:
+    setLoadingMore(true);
+    try {
+      const nextPage = apiPage + 1;
+      const nextData = await fetchQuestionsBatch(nextPage, BATCH_SIZE);
+      if (nextData?.success && Array.isArray(nextData.data)) {
+        let updatedTotal = allQuestions.length;
+        setAllQuestions((prev) => {
+          const existingIds = new Set(prev.map((q, i) => q._id || q.sql_id || i));
+          const uniqueNew = nextData.data.filter((q, i) => !existingIds.has(q._id || q.sql_id || i));
+          const combined = [...prev, ...uniqueNew];
+          updatedTotal = combined.length;
+          return combined;
+        });
+        setApiPage(nextPage);
+        setVisibleCount(Math.min(nextVisible, updatedTotal));
+      }
+    } catch (err) {
+      console.error('Error in handleLoadMore:', err);
+      showToast({
+        type: 'error',
+        title: 'Network Error',
+        message: 'Could not load more questions. Please try again.',
+      });
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -435,14 +977,6 @@ export default function McqQuestionPage({
     };
   }, [taxonomy, currentSlug]);
 
-  const handlePageChange = (newPage) => {
-    if (newPage < 1 || newPage > totalPages || newPage === page) return;
-    setPage(newPage);
-    if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 180, behavior: 'smooth' });
-    }
-  };
-
   // Record attempted wrong questions in persistent local store for student review
   const recordAttemptedQuestion = (questionId, q, selectedIndex, correctIndex, isWrong) => {
     try {
@@ -457,15 +991,16 @@ export default function McqQuestionPage({
           questionText: q.content || q.question_text || q.question || 'Question content',
           options: Array.isArray(q.options)
             ? q.options.map((opt) => ({
-                text: opt.text || '',
-                is_correct: !!opt.is_correct,
-              }))
+              text: opt.text || '',
+              is_correct: !!opt.is_correct,
+            }))
             : [],
           selectedOptionIndex: selectedIndex,
           selectedOptionText: q.options?.[selectedIndex]?.text || '',
           correctOptionIndex: correctIndex,
           correctOptionText: q.options?.[correctIndex]?.text || '',
           ansInfo: q.ans_info || q.explanation || '',
+          ansInfoImage: q.ans_info_image || q.explanation_image || '',
           subject: q.subject_name || q.subject?.name || taxonomy?.name || 'General Studies',
           topic: q.topic_name || q.topic?.name || '',
           state: q.state?.name || q.state_name || taxonomy?.state_name || '',
@@ -503,12 +1038,16 @@ export default function McqQuestionPage({
   const lastAuthPromptRef = useRef(0);
 
   const handleSelectOption = (questionId, optionIndex) => {
-    // Check if user is answering a new question for the first time
-    const isNewAnswer = userAnswers[questionId] === undefined;
+    // If user has already answered this question, they cannot change their answer
+    if (userAnswers[questionId] !== undefined) {
+      return;
+    }
+
     const currentAttemptedCount = Object.keys(userAnswers).length;
 
     // If user has answered 3 questions and attempts to answer the 4th question while unauthenticated:
-    if (isNewAnswer && currentAttemptedCount >= 3 && !session?.user) {
+    if (currentAttemptedCount >= 3 && !session?.user) {
+      // eslint-disable-next-line react-hooks/purity
       const now = Date.now();
       if (now - lastAuthPromptRef.current < 2000) {
         return;
@@ -747,6 +1286,7 @@ export default function McqQuestionPage({
   };
 
   // Live Performance & Stats Calculation (Correct, Incorrect, Percentage, Result)
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization
   const stats = useMemo(() => {
     let correct = 0;
     let incorrect = 0;
@@ -864,31 +1404,48 @@ export default function McqQuestionPage({
   };
 
   const handleShareClick = (platform) => {
-    const fallbackUrl = taxonomy.type === 'state'
-      ? `https://educationmasters.in/state/${currentSlug}/mcq-questions/`
-      : `https://educationmasters.in/${currentSlug}/mcq-questions/`;
+    const defaultPath = isSubjectTaxonomy(taxonomy.type)
+      ? buildSubjectMcqUrl({
+        subjectSlug: taxonomy.subjectSlug || currentSlug,
+        stateSlug: taxonomy.stateSlug || '',
+        topicSlug: taxonomy.topicSlug || '',
+        language,
+      })
+      : taxonomy.type === 'state_topic'
+        ? `/state/${taxonomy.stateSlug || currentSlug}/${taxonomy.topicSlug}/mcq-questions`
+        : taxonomy.type === 'state_exam'
+          ? `/state/${taxonomy.stateSlug || currentSlug}/${taxonomy.examSlug}/mcq-questions`
+          : taxonomy.type === 'state'
+            ? `/state/${currentSlug}/mcq-questions`
+            : `/${currentSlug}/mcq-questions`;
+    const fallbackUrl = `https://educationmasters.in${defaultPath}/`;
     const targetUrl = shareUrl || (typeof window !== 'undefined' ? window.location.href : fallbackUrl);
-    const titleText = `${totalQuestions || 3800}+ ${taxonomy.name} MCQ Questions with Answers | Education Masters`;
+    const qCountPrefix = totalQuestions > 0 ? `${totalQuestions}+ ` : '';
+    const titleText = `${qCountPrefix}${taxonomy.name} MCQ Questions with Answers`;
+
+    if (platform === 'instagram') {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(targetUrl).catch(() => {});
+      }
+      showToast({
+        type: 'success',
+        title: 'Link Copied for Instagram',
+        message: 'MCQ page link copied! Paste it in your Instagram Story, Bio, or DM.',
+        duration: 4500,
+      });
+      if (typeof window !== 'undefined') {
+        window.open('https://www.instagram.com/', '_blank', 'noopener,noreferrer');
+      }
+      return;
+    }
 
     let shareLink = '';
     switch (platform) {
-      case 'telegram':
-        shareLink = `https://t.me/share/url?url=${encodeURIComponent(targetUrl)}&text=${encodeURIComponent(titleText)}`;
-        break;
-      case 'whatsapp':
-        shareLink = `https://api.whatsapp.com/send?text=${encodeURIComponent(`${titleText} ${targetUrl}`)}`;
-        break;
       case 'facebook':
         shareLink = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(targetUrl)}`;
         break;
-      case 'linkedin':
-        shareLink = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(targetUrl)}`;
-        break;
-      case 'twitter':
-        shareLink = `https://twitter.com/intent/tweet?url=${encodeURIComponent(targetUrl)}&text=${encodeURIComponent(titleText)}`;
-        break;
-      case 'reddit':
-        shareLink = `https://reddit.com/submit?url=${encodeURIComponent(targetUrl)}&title=${encodeURIComponent(titleText)}`;
+      case 'telegram':
+        shareLink = `https://t.me/share/url?url=${encodeURIComponent(targetUrl)}&text=${encodeURIComponent(titleText)}`;
         break;
       default:
         break;
@@ -911,62 +1468,95 @@ export default function McqQuestionPage({
     return [1, '...', current - 2, current - 1, current, current + 1, current + 2, '...', total];
   };
 
-  const startItem = totalQuestions === 0 ? 0 : (page - 1) * pageSize + 1;
-  const endItem = Math.min(page * pageSize, totalQuestions);
+  const startItem = totalQuestions === 0 ? 0 : 1;
+  const endItem = Math.min(visibleCount, totalQuestions);
+  const hasMore = visibleCount < totalQuestions;
+  const remainingQuestions = Math.max(0, totalQuestions - visibleCount);
+  const nextBatchCount = Math.min(STEP_VISIBLE, remainingQuestions);
 
   return (
-    <div className="min-h-screen flex flex-col bg-white font-sans text-slate-900">
+    <div className={hideHeaderFooter ? 'flex flex-col bg-white font-sans text-slate-900' : 'min-h-screen flex flex-col bg-white font-sans text-slate-900'}>
       {/* 1. Header & Live Ticker */}
-      <Header />
-      <LiveTicker />
+      {!hideHeaderFooter && <Header />}
+      {!hideHeaderFooter && <LiveTicker />}
 
       {/* 2. Main Page Layout with Skyscraper Sidebar & 3-Column Content */}
       <div className="max-w-[1550px] mx-auto px-3 sm:px-4 py-6 flex-1 w-full bg-white">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 
           {/* ============================================================== */}
+          {/* ============================================================== */}
           {/* LEFT COLUMN: Sidebar Navigation with Instant Search & Accordions */}
           {/* ============================================================== */}
-          <aside className="hidden lg:block lg:col-span-3 space-y-3 sticky top-20 self-start">
+          <aside className="hidden lg:block lg:col-span-3 space-y-3.5 sticky top-20 self-start">
 
-            {/* Accordion 1: Subjectwise MCQ (Professional Light Grayish Theme) */}
-            <div className="bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden transition-all">
+            {/* Sidebar Top Mini Header */}
+            <div className="flex items-center justify-between px-1.5 pb-0.5">
+              <div className="flex items-center gap-2">
+                <span className="w-1.5 h-4 rounded-full bg-blue-600 inline-block shadow-xs shadow-blue-500/50" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Question Bank
+                </h3>
+              </div>
+              <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200/80 shadow-2xs">
+                74 Topics
+              </span>
+            </div>
+
+            {/* Accordion 1: Subjectwise MCQ */}
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md hover:border-slate-300 transition-all duration-200 overflow-hidden">
               <div
-                onClick={() => setOpenSubjects(!openSubjects)}
-                className={`bg-slate-100 hover:bg-slate-200/80 text-slate-800 px-3.5 py-2.5 font-bold text-xs sm:text-sm flex items-center justify-between cursor-pointer transition select-none ${openSubjects ? 'border-b border-slate-200' : ''}`}
+                onClick={() => toggleAccordion('subject')}
+                className={`p-3 sm:p-3.5 flex items-center justify-between cursor-pointer select-none transition-all duration-200 group ${activeAccordion === 'subject'
+                  ? 'bg-gradient-to-r from-blue-50/70 via-indigo-50/30 to-white border-b border-blue-100'
+                  : 'bg-white hover:bg-slate-50/90'
+                  }`}
               >
-                <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded bg-white text-slate-600 flex items-center justify-center border border-slate-300/80 shadow-2xs">
-                    <BookOpen size={13} className="text-slate-600" />
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center shadow-xs shadow-blue-500/25 group-hover:scale-105 transition-transform duration-200 shrink-0">
+                    <BookOpen size={17} className="text-white" />
                   </div>
-                  <span className="tracking-wide text-slate-800 font-bold">Subjectwise MCQ</span>
+                  <div className="min-w-0">
+                    <span className="tracking-tight text-slate-900 font-bold text-sm block truncate group-hover:text-blue-600 transition-colors">
+                      Subjectwise MCQ
+                    </span>
+                    <span className="text-[11px] font-medium text-slate-400 block -mt-0.5">
+                      28 Core Subjects
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10.5px] font-bold bg-white text-slate-700 border border-slate-300 px-2 py-0.5 rounded leading-none shadow-2xs">
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70 leading-none shadow-2xs">
                     {filteredSubjects.length !== SUBJECTS_LIST.length
                       ? `${filteredSubjects.length}/${SUBJECTS_LIST.length}`
                       : SUBJECTS_LIST.length}
                   </span>
-                  {openSubjects ? <ChevronUp size={14} className="text-slate-500" /> : <ChevronDown size={14} className="text-slate-500" />}
+                  <div className={`w-6 h-6 rounded-full flex items-center justify-center transition-all duration-200 ${activeAccordion === 'subject' ? 'bg-blue-100/70 text-blue-700 rotate-180' : 'bg-slate-100 text-slate-500 group-hover:bg-slate-200/70 group-hover:text-slate-800'
+                    }`}>
+                    <ChevronDown size={14} className="transition-transform duration-200" />
+                  </div>
                 </div>
               </div>
-              {openSubjects && (
-                <div className="max-h-[220px] overflow-y-auto divide-y divide-slate-100 text-xs font-semibold bg-slate-50/40 custom-scrollbar">
+
+              {activeAccordion === 'subject' && (
+                <div className="bg-slate-50/40">
                   {/* Search Bar */}
-                  <div className="sticky top-0 z-10 bg-slate-100/95 backdrop-blur-xs p-1.5 border-b border-slate-200">
+                  <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs p-2 border-b border-slate-100">
                     <div className="relative flex items-center">
-                      <Search size={12} className="absolute left-2.5 text-slate-400 pointer-events-none" />
+                      <Search size={13} className="absolute left-2.5 text-slate-400 pointer-events-none" />
                       <input
                         type="text"
                         value={subjectSearch}
                         onChange={(e) => setSubjectSearch(e.target.value)}
-                        placeholder="Search subjects..."
-                        className="w-full pl-7 pr-6 py-1 text-xs bg-white text-slate-800 placeholder-slate-400 border border-slate-300 rounded focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                        placeholder="Search 28 subjects..."
+                        className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 hover:bg-white focus:bg-white text-slate-800 placeholder-slate-400 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 transition-all shadow-2xs"
                       />
                       {subjectSearch && (
                         <button
+                          type="button"
                           onClick={() => setSubjectSearch('')}
-                          className="absolute right-2 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
+                          className="absolute right-2 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5 rounded-full hover:bg-slate-100 transition"
                           title="Clear search"
                         >
                           <X size={12} />
@@ -976,74 +1566,105 @@ export default function McqQuestionPage({
                   </div>
 
                   {/* List items */}
-                  {filteredSubjects.length === 0 ? (
-                    <div className="p-3 text-center text-xs text-slate-500 font-medium">
-                      No subjects found
-                    </div>
-                  ) : (
-                    filteredSubjects.map((sub) => {
-                      const isSelected = taxonomy.type === 'subject' && currentSlug === sub.slug;
-                      return (
-                        <Link
-                          key={sub.slug}
-                          href={`/${sub.slug}/mcq-questions`}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            handleSelectTaxonomy(sub.slug);
-                          }}
-                          className={`w-full text-left px-3.5 py-2 transition flex items-center justify-between cursor-pointer ${isSelected
-                            ? 'bg-blue-50/90 text-blue-900 font-bold border-l-4 border-blue-600 pl-3.5 shadow-2xs'
-                            : 'text-slate-700 hover:bg-slate-100/80 hover:text-blue-700 hover:pl-4 font-medium'
-                            }`}
-                        >
-                          <span>{sub.name}</span>
-                          {isSelected && <ChevronRight size={13} className="text-blue-600 shrink-0" />}
-                        </Link>
-                      );
-                    })
-                  )}
+                  <div className="max-h-[250px] overflow-y-auto p-1.5 space-y-0.5 custom-scrollbar">
+                    {filteredSubjects.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-slate-400 font-medium">
+                        No subjects match &ldquo;{subjectSearch}&rdquo;
+                      </div>
+                    ) : (
+                      filteredSubjects.map((sub) => {
+                        const isSelected =
+                          isSubjectTaxonomy(taxonomy.type) &&
+                          (taxonomy.subjectSlug || currentSlug) === sub.slug;
+                        const subjectHref = isSubjectTaxonomy(taxonomy.type) && taxonomy.stateSlug
+                          ? buildSubjectMcqUrl({
+                            subjectSlug: sub.slug,
+                            stateSlug: taxonomy.stateSlug,
+                            language,
+                          })
+                          : buildSubjectMcqUrl({ subjectSlug: sub.slug, language });
+                        return (
+                          <Link
+                            key={sub.slug}
+                            href={subjectHref}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              handleSelectTaxonomy(sub.slug, 'subject');
+                            }}
+                            className={`w-full text-left px-3 py-2 rounded-lg transition-all flex items-center justify-between cursor-pointer text-xs group/item ${isSelected
+                              ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-bold shadow-xs'
+                              : 'text-slate-700 hover:bg-white hover:text-blue-700 hover:shadow-2xs font-medium'
+                              }`}
+                          >
+                            <span className="truncate">{sub.name}</span>
+                            {isSelected ? (
+                              <Check size={13} className="text-white shrink-0 ml-1.5" />
+                            ) : (
+                              <ChevronRight size={12} className="text-slate-300 opacity-0 group-hover/item:opacity-100 group-hover/item:text-blue-500 shrink-0 transition" />
+                            )}
+                          </Link>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
               )}
             </div>
 
-            {/* Accordion 2: Statewise Preparation (Professional Light Grayish Theme) */}
-            <div className="bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden transition-all">
+            {/* Accordion 2: Statewise Preparation */}
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md hover:border-slate-300 transition-all duration-200 overflow-hidden">
               <div
-                onClick={() => setOpenStates(!openStates)}
-                className={`bg-slate-100 hover:bg-slate-200/80 text-slate-800 px-3.5 py-2.5 font-bold text-xs sm:text-sm flex items-center justify-between cursor-pointer transition select-none ${openStates ? 'border-b border-slate-200' : ''}`}
+                onClick={() => toggleAccordion('state')}
+                className={`p-3 sm:p-3.5 flex items-center justify-between cursor-pointer select-none transition-all duration-200 group ${activeAccordion === 'state'
+                  ? 'bg-gradient-to-r from-emerald-50/70 via-teal-50/30 to-white border-b border-emerald-100'
+                  : 'bg-white hover:bg-slate-50/90'
+                  }`}
               >
-                <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded bg-white text-slate-600 flex items-center justify-center border border-slate-300/80 shadow-2xs">
-                    <Layers size={13} className="text-slate-600" />
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-xs shadow-emerald-500/25 group-hover:scale-105 transition-transform duration-200 shrink-0">
+                    <Layers size={17} className="text-white" />
                   </div>
-                  <span className="tracking-wide text-slate-800 font-bold">Statewise Preparation</span>
+                  <div className="min-w-0">
+                    <span className="tracking-tight text-slate-900 font-bold text-sm block truncate group-hover:text-emerald-600 transition-colors">
+                      Statewise Preparation
+                    </span>
+                    <span className="text-[11px] font-medium text-slate-400 block -mt-0.5">
+                      32 States & UTs
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10.5px] font-bold bg-white text-slate-700 border border-slate-300 px-2 py-0.5 rounded leading-none shadow-2xs">
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70 leading-none shadow-2xs">
                     {filteredStates.length !== STATES_LIST.length
                       ? `${filteredStates.length}/${STATES_LIST.length}`
                       : STATES_LIST.length}
                   </span>
-                  {openStates ? <ChevronUp size={14} className="text-slate-500" /> : <ChevronDown size={14} className="text-slate-500" />}
+                  <div className={`w-6 h-6 rounded-full flex items-center justify-center transition-all duration-200 ${activeAccordion === 'state' ? 'bg-emerald-100/70 text-emerald-700 rotate-180' : 'bg-slate-100 text-slate-500 group-hover:bg-slate-200/70 group-hover:text-slate-800'
+                    }`}>
+                    <ChevronDown size={14} className="transition-transform duration-200" />
+                  </div>
                 </div>
               </div>
-              {openStates && (
-                <div className="max-h-[220px] overflow-y-auto divide-y divide-slate-100 text-xs font-semibold bg-slate-50/40 custom-scrollbar">
+
+              {activeAccordion === 'state' && (
+                <div className="bg-slate-50/40">
                   {/* Search Bar */}
-                  <div className="sticky top-0 z-10 bg-slate-100/95 backdrop-blur-xs p-1.5 border-b border-slate-200">
+                  <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs p-2 border-b border-slate-100">
                     <div className="relative flex items-center">
-                      <Search size={12} className="absolute left-2.5 text-slate-400 pointer-events-none" />
+                      <Search size={13} className="absolute left-2.5 text-slate-400 pointer-events-none" />
                       <input
                         type="text"
                         value={stateSearch}
                         onChange={(e) => setStateSearch(e.target.value)}
-                        placeholder="Search states..."
-                        className="w-full pl-7 pr-6 py-1 text-xs bg-white text-slate-800 placeholder-slate-400 border border-slate-300 rounded focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                        placeholder="Search 32 states..."
+                        className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 hover:bg-white focus:bg-white text-slate-800 placeholder-slate-400 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 transition-all shadow-2xs"
                       />
                       {stateSearch && (
                         <button
+                          type="button"
                           onClick={() => setStateSearch('')}
-                          className="absolute right-2 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
+                          className="absolute right-2 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5 rounded-full hover:bg-slate-100 transition"
                           title="Clear search"
                         >
                           <X size={12} />
@@ -1053,74 +1674,100 @@ export default function McqQuestionPage({
                   </div>
 
                   {/* List items */}
-                  {filteredStates.length === 0 ? (
-                    <div className="p-3 text-center text-xs text-slate-500 font-medium">
-                      No states found
-                    </div>
-                  ) : (
-                    filteredStates.map((st) => {
-                      const isSelected = taxonomy.type === 'state' && currentSlug === st.slug;
-                      return (
-                        <Link
-                          key={st.slug}
-                          href={`/state/${st.slug}/mcq-questions`}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            handleSelectTaxonomy(st.slug, 'state');
-                          }}
-                          className={`w-full text-left px-3.5 py-2 transition flex items-center justify-between cursor-pointer ${isSelected
-                            ? 'bg-blue-50/90 text-blue-900 font-bold border-l-4 border-blue-600 pl-3.5 shadow-2xs'
-                            : 'text-slate-700 hover:bg-slate-100/80 hover:text-blue-700 hover:pl-4 font-medium'
-                            }`}
-                        >
-                          <span>{st.name}</span>
-                          {isSelected && <ChevronRight size={13} className="text-blue-600 shrink-0" />}
-                        </Link>
-                      );
-                    })
-                  )}
+                  <div className="max-h-[250px] overflow-y-auto p-1.5 space-y-0.5 custom-scrollbar">
+                    {filteredStates.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-slate-400 font-medium">
+                        No states match &ldquo;{stateSearch}&rdquo;
+                      </div>
+                    ) : (
+                      filteredStates.map((st) => {
+                        const isSelected =
+                          (taxonomy.type === 'state' ||
+                            taxonomy.type === 'state_exam' ||
+                            taxonomy.type === 'state_topic') &&
+                          (taxonomy.stateSlug || currentSlug) === st.slug;
+                        return (
+                          <Link
+                            key={st.slug}
+                            href={`/state/${st.slug}/mcq-questions`}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              handleSelectTaxonomy(st.slug, 'state');
+                            }}
+                            className={`w-full text-left px-3 py-2 rounded-lg transition-all flex items-center justify-between cursor-pointer text-xs group/item ${isSelected
+                              ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-bold shadow-xs'
+                              : 'text-slate-700 hover:bg-white hover:text-emerald-700 hover:shadow-2xs font-medium'
+                              }`}
+                          >
+                            <span className="truncate">{st.name}</span>
+                            {isSelected ? (
+                              <Check size={13} className="text-white shrink-0 ml-1.5" />
+                            ) : (
+                              <ChevronRight size={12} className="text-slate-300 opacity-0 group-hover/item:opacity-100 group-hover/item:text-emerald-500 shrink-0 transition" />
+                            )}
+                          </Link>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
               )}
             </div>
 
-            {/* Accordion 3: Govt. Examwise MCQ (Professional Light Grayish Theme) */}
-            <div className="bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden transition-all">
+            {/* Accordion 3: Govt. Examwise MCQ */}
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md hover:border-slate-300 transition-all duration-200 overflow-hidden">
               <div
-                onClick={() => setOpenExams(!openExams)}
-                className={`bg-slate-100 hover:bg-slate-200/80 text-slate-800 px-3.5 py-2.5 font-bold text-xs sm:text-sm flex items-center justify-between cursor-pointer transition select-none ${openExams ? 'border-b border-slate-200' : ''}`}
+                onClick={() => toggleAccordion('exam')}
+                className={`p-3 sm:p-3.5 flex items-center justify-between cursor-pointer select-none transition-all duration-200 group ${activeAccordion === 'exam'
+                  ? 'bg-gradient-to-r from-amber-50/70 via-orange-50/30 to-white border-b border-amber-100'
+                  : 'bg-white hover:bg-slate-50/90'
+                  }`}
               >
-                <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded bg-white text-slate-600 flex items-center justify-center border border-slate-300/80 shadow-2xs">
-                    <Sparkles size={13} className="text-slate-600" />
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-xs shadow-amber-500/25 group-hover:scale-105 transition-transform duration-200 shrink-0">
+                    <Sparkles size={17} className="text-white" />
                   </div>
-                  <span className="tracking-wide text-slate-800 font-bold">Govt. Examwise MCQ</span>
+                  <div className="min-w-0">
+                    <span className="tracking-tight text-slate-900 font-bold text-sm block truncate group-hover:text-amber-600 transition-colors">
+                      Govt. Examwise MCQ
+                    </span>
+                    <span className="text-[11px] font-medium text-slate-400 block -mt-0.5">
+                      14 Top Exams
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10.5px] font-bold bg-white text-slate-700 border border-slate-300 px-2 py-0.5 rounded leading-none shadow-2xs">
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/70 leading-none shadow-2xs">
                     {filteredExams.length !== EXAMS_LIST.length
                       ? `${filteredExams.length}/${EXAMS_LIST.length}`
                       : EXAMS_LIST.length}
                   </span>
-                  {openExams ? <ChevronUp size={14} className="text-slate-500" /> : <ChevronDown size={14} className="text-slate-500" />}
+                  <div className={`w-6 h-6 rounded-full flex items-center justify-center transition-all duration-200 ${activeAccordion === 'exam' ? 'bg-amber-100/70 text-amber-700 rotate-180' : 'bg-slate-100 text-slate-500 group-hover:bg-slate-200/70 group-hover:text-slate-800'
+                    }`}>
+                    <ChevronDown size={14} className="transition-transform duration-200" />
+                  </div>
                 </div>
               </div>
-              {openExams && (
-                <div className="max-h-[220px] overflow-y-auto divide-y divide-slate-100 text-xs font-semibold bg-slate-50/40 custom-scrollbar">
+
+              {activeAccordion === 'exam' && (
+                <div className="bg-slate-50/40">
                   {/* Search Bar */}
-                  <div className="sticky top-0 z-10 bg-slate-100/95 backdrop-blur-xs p-1.5 border-b border-slate-200">
+                  <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs p-2 border-b border-slate-100">
                     <div className="relative flex items-center">
-                      <Search size={12} className="absolute left-2.5 text-slate-400 pointer-events-none" />
+                      <Search size={13} className="absolute left-2.5 text-slate-400 pointer-events-none" />
                       <input
                         type="text"
                         value={examSearch}
                         onChange={(e) => setExamSearch(e.target.value)}
-                        placeholder="Search exams..."
-                        className="w-full pl-7 pr-6 py-1 text-xs bg-white text-slate-800 placeholder-slate-400 border border-slate-300 rounded focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                        placeholder="Search 14 exams..."
+                        className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 hover:bg-white focus:bg-white text-slate-800 placeholder-slate-400 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 transition-all shadow-2xs"
                       />
                       {examSearch && (
                         <button
+                          type="button"
                           onClick={() => setExamSearch('')}
-                          className="absolute right-2 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
+                          className="absolute right-2 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5 rounded-full hover:bg-slate-100 transition"
                           title="Clear search"
                         >
                           <X size={12} />
@@ -1130,32 +1777,38 @@ export default function McqQuestionPage({
                   </div>
 
                   {/* List items */}
-                  {filteredExams.length === 0 ? (
-                    <div className="p-3 text-center text-xs text-slate-500 font-medium">
-                      No exams found
-                    </div>
-                  ) : (
-                    filteredExams.map((ex) => {
-                      const isSelected = taxonomy.type === 'exam' && currentSlug === ex.slug;
-                      return (
-                        <Link
-                          key={ex.slug}
-                          href={`/${ex.slug}/mcq-questions`}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            handleSelectTaxonomy(ex.slug);
-                          }}
-                          className={`w-full text-left px-3.5 py-2 transition flex items-center justify-between cursor-pointer ${isSelected
-                            ? 'bg-blue-50/90 text-blue-900 font-bold border-l-4 border-blue-600 pl-3.5 shadow-2xs'
-                            : 'text-slate-700 hover:bg-slate-100/80 hover:text-blue-700 hover:pl-4 font-medium'
-                            }`}
-                        >
-                          <span>{ex.name}</span>
-                          {isSelected && <ChevronRight size={13} className="text-blue-600 shrink-0" />}
-                        </Link>
-                      );
-                    })
-                  )}
+                  <div className="max-h-[250px] overflow-y-auto p-1.5 space-y-0.5 custom-scrollbar">
+                    {filteredExams.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-slate-400 font-medium">
+                        No exams match &ldquo;{examSearch}&rdquo;
+                      </div>
+                    ) : (
+                      filteredExams.map((ex) => {
+                        const isSelected = taxonomy.type === 'exam' && currentSlug === ex.slug;
+                        return (
+                          <Link
+                            key={ex.slug}
+                            href={`/${ex.slug}/mcq-questions`}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              handleSelectTaxonomy(ex.slug);
+                            }}
+                            className={`w-full text-left px-3 py-2 rounded-lg transition-all flex items-center justify-between cursor-pointer text-xs group/item ${isSelected
+                              ? 'bg-gradient-to-r from-amber-600 to-orange-600 text-white font-bold shadow-xs'
+                              : 'text-slate-700 hover:bg-white hover:text-amber-700 hover:shadow-2xs font-medium'
+                              }`}
+                          >
+                            <span className="truncate">{ex.name}</span>
+                            {isSelected ? (
+                              <Check size={13} className="text-white shrink-0 ml-1.5" />
+                            ) : (
+                              <ChevronRight size={12} className="text-slate-300 opacity-0 group-hover/item:opacity-100 group-hover/item:text-amber-500 shrink-0 transition" />
+                            )}
+                          </Link>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1173,156 +1826,445 @@ export default function McqQuestionPage({
                   Home
                 </Link>
                 <span>›</span>
-                <Link href={taxonomy.breadcrumbCatLink || '/subjects'} className="hover:text-blue-600 text-blue-600 underline">
-                  {taxonomy.breadcrumbCategory || 'Subjects'}
-                </Link>
-                <span>›</span>
-                <span className="text-slate-800 font-bold truncate">{taxonomy.name}</span>
+                {taxonomy.type === 'state_exam' ? (
+                  <>
+                    <Link href="/state" className="hover:text-blue-600 text-blue-600 underline">
+                      Statewise
+                    </Link>
+                    <span>›</span>
+                    <Link href={`/state/${taxonomy.stateSlug || taxonomy.slug}/mcq-questions`} className="hover:text-blue-600 text-blue-600 underline">
+                      {taxonomy.stateName}
+                    </Link>
+                    <span>›</span>
+                    <span className="text-slate-800 font-bold truncate">{taxonomy.examName} MCQs</span>
+                  </>
+                ) : taxonomy.type === 'state_topic' ? (
+                  <>
+                    <Link href="/state" className="hover:text-blue-600 text-blue-600 underline">
+                      Statewise
+                    </Link>
+                    <span>›</span>
+                    <Link href={`/state/${taxonomy.stateSlug || taxonomy.slug}/mcq-questions`} className="hover:text-blue-600 text-blue-600 underline">
+                      {taxonomy.stateName}
+                    </Link>
+                    <span>›</span>
+                    <span className="text-slate-800 font-bold truncate">{taxonomy.topicName} MCQs</span>
+                  </>
+                ) : isSubjectTaxonomy(taxonomy.type) && taxonomy.type !== 'subject' ? (
+                  <>
+                    <Link href="/subjects" className="hover:text-blue-600 text-blue-600 underline">
+                      Subjects
+                    </Link>
+                    <span>›</span>
+                    <Link
+                      href={buildSubjectMcqUrl({
+                        subjectSlug: taxonomy.subjectSlug || taxonomy.slug,
+                        language,
+                      })}
+                      className="hover:text-blue-600 text-blue-600 underline"
+                    >
+                      {taxonomy.subjectName}
+                    </Link>
+                    {taxonomy.stateSlug && (
+                      <>
+                        <span>›</span>
+                        {taxonomy.topicSlug ? (
+                          <Link
+                            href={buildSubjectMcqUrl({
+                              subjectSlug: taxonomy.subjectSlug || taxonomy.slug,
+                              stateSlug: taxonomy.stateSlug,
+                              language,
+                            })}
+                            className="hover:text-blue-600 text-blue-600 underline"
+                          >
+                            {taxonomy.stateName}
+                          </Link>
+                        ) : (
+                          <span className="text-slate-800 font-bold truncate">{taxonomy.stateName}</span>
+                        )}
+                      </>
+                    )}
+                    {taxonomy.topicSlug && (
+                      <>
+                        <span>›</span>
+                        <span className="text-slate-800 font-bold truncate">{taxonomy.topicName}</span>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Link href={taxonomy.breadcrumbCatLink || '/subjects'} className="hover:text-blue-600 text-blue-600 underline">
+                      {taxonomy.breadcrumbCategory || 'Subjects'}
+                    </Link>
+                    <span>›</span>
+                    <span className="text-slate-800 font-bold truncate">{taxonomy.name}</span>
+                  </>
+                )}
+                {language === 'Hindi' && (
+                  <>
+                    <span>›</span>
+                    <span className="text-amber-900 font-bold bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded text-[10px]">
+                      हिन्दी (Hindi)
+                    </span>
+                  </>
+                )}
               </div>
 
               {/* Language Switcher Badge (Aligned cleanly in breadcrumb header row) */}
               <button
                 type="button"
-                onClick={() => setLanguage(language === 'English' ? 'Hindi' : 'English')}
-                className="shrink-0 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs rounded border border-blue-200 transition cursor-pointer flex items-center gap-1.5 shadow-2xs active:scale-95"
+                onClick={() => handleToggleLanguage()}
+                className={`shrink-0 px-2.5 py-1 font-bold text-xs rounded border transition cursor-pointer flex items-center gap-1.5 shadow-2xs active:scale-95 ${language === 'Hindi'
+                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                  : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200'
+                  }`}
+                title={language === 'Hindi' ? 'Switch to English Questions' : 'Switch to Hindi (हिन्दी) Questions'}
               >
-                <Globe size={13} className="text-blue-600" />
-                <span>{language === 'English' ? 'हिन्दी' : 'English'}</span>
+                <Globe size={13} className={language === 'Hindi' ? 'text-amber-600' : 'text-blue-600'} />
+                <span>{language === 'Hindi' ? 'English' : 'हिन्दी'}</span>
               </button>
             </div>
 
             {/* Top Title Header */}
             <div className="border-b border-slate-200 pb-3">
               <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-slate-900 tracking-tight leading-snug">
-                {totalQuestions > 0 ? `${totalQuestions}+` : '3800+'}{' '}
-                {taxonomy.name} Questions | GK Questions MCQ | gk mcq questions with answers in {language}
+                {seoOverride?.custom_h1 || taxonomy.h1 || (
+                  <>
+                    {totalQuestions > 0 ? `${totalQuestions}+ ` : ''}
+                    {taxonomy.name} Questions with Answers in {language}
+                  </>
+                )}
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-1 font-normal">
-                {taxonomy.subtitle} in {language}
+                {seoOverride?.subtitle || taxonomy.subtitle}
               </p>
 
-              {/* Social Share Bar (Hydration-Safe Click Handlers) */}
-              <div className="flex items-center gap-2 mt-3 pt-2.5 border-t border-slate-100 flex-wrap">
-                <span className="text-xs font-bold text-slate-700 mr-1 flex items-center gap-1">
-                  <Share2 size={13} className="text-blue-600" /> Share:
-                </span>
-
-                {/* Telegram */}
-                <button
-                  type="button"
-                  onClick={() => handleShareClick('telegram')}
-                  className="group inline-flex items-center justify-center h-7 px-2 rounded-full bg-[#0088cc] hover:bg-[#0077b5] text-white transition-all duration-300 ease-out shadow-2xs hover:shadow-md transform hover:-translate-y-0.5 active:scale-95 cursor-pointer text-xs font-medium"
-                  title="Share on Telegram"
-                >
-                  <Send size={12} className="-ml-0.5 shrink-0 transition-transform duration-300 group-hover:scale-110" />
-                  <span className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap text-[11px] transition-all duration-300 ease-out group-hover:max-w-20 group-hover:opacity-100 group-hover:ml-1">
-                    Telegram
+              {/* Social Share Bar + Sub-Filter Row */}
+              <div className="flex items-center justify-between gap-2 mt-3 pt-2.5 border-t border-slate-100 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-slate-700 mr-1 flex items-center gap-1">
+                    <Share2 size={13} className="text-blue-600" /> Share:
                   </span>
-                </button>
 
-                {/* WhatsApp */}
-                <button
-                  type="button"
-                  onClick={() => handleShareClick('whatsapp')}
-                  className="group inline-flex items-center justify-center h-7 px-2 rounded-full bg-[#25D366] hover:bg-[#1eb956] text-white transition-all duration-300 ease-out shadow-2xs hover:shadow-md transform hover:-translate-y-0.5 active:scale-95 cursor-pointer text-xs font-medium"
-                  title="Share on WhatsApp"
-                >
-                  <MessageCircle size={13} className="shrink-0 transition-transform duration-300 group-hover:scale-110" />
-                  <span className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap text-[11px] transition-all duration-300 ease-out group-hover:max-w-20 group-hover:opacity-100 group-hover:ml-1">
-                    WhatsApp
-                  </span>
-                </button>
+                  {/* Instagram */}
+                  <button
+                    type="button"
+                    onClick={() => handleShareClick('instagram')}
+                    className="group inline-flex items-center justify-center h-7 px-2 rounded-full bg-gradient-to-tr from-[#F58529] via-[#DD2A7B] to-[#8134AF] hover:opacity-95 text-white transition-all duration-300 ease-out shadow-2xs hover:shadow-md transform hover:-translate-y-0.5 active:scale-95 cursor-pointer text-xs font-medium"
+                    title="Share on Instagram"
+                  >
+                    <svg className="w-3.5 h-3.5 fill-current shrink-0 transition-transform duration-300 group-hover:scale-110" viewBox="0 0 24 24">
+                      <path d="M7.75 2h8.5A5.75 5.75 0 0 1 22 7.75v8.5A5.75 5.75 0 0 1 16.25 22h-8.5A5.75 5.75 0 0 1 2 16.25v-8.5A5.75 5.75 0 0 1 7.75 2zm0 2A3.75 3.75 0 0 0 4 7.75v8.5A3.75 3.75 0 0 0 7.75 20h8.5A3.75 3.75 0 0 0 20 16.25v-8.5A3.75 3.75 0 0 0 16.25 4h-8.5zM17.5 6.25a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5zM12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" />
+                    </svg>
+                    <span className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap text-[11px] transition-all duration-300 ease-out group-hover:max-w-20 group-hover:opacity-100 group-hover:ml-1">
+                      Instagram
+                    </span>
+                  </button>
 
-                {/* Facebook */}
-                <button
-                  type="button"
-                  onClick={() => handleShareClick('facebook')}
-                  className="group inline-flex items-center justify-center h-7 px-2 rounded-full bg-[#1877F2] hover:bg-[#166fe5] text-white transition-all duration-300 ease-out shadow-2xs hover:shadow-md transform hover:-translate-y-0.5 active:scale-95 cursor-pointer text-xs font-medium"
-                  title="Share on Facebook"
-                >
-                  <svg className="w-3.5 h-3.5 fill-current shrink-0 transition-transform duration-300 group-hover:scale-110" viewBox="0 0 24 24">
-                    <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.99 3.66 9.12 8.44 9.88v-6.99H7.9v-2.89h2.54V9.8c0-2.51 1.49-3.89 3.78-3.89 1.09 0 2.23.19 2.23.19v2.47h-1.26c-1.24 0-1.63.77-1.63 1.56v1.88h2.78l-.44 2.89h-2.34V21.9C18.34 21.12 22 16.99 22 12z" />
-                  </svg>
-                  <span className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap text-[11px] transition-all duration-300 ease-out group-hover:max-w-20 group-hover:opacity-100 group-hover:ml-1">
-                    Facebook
-                  </span>
-                </button>
+                  {/* Facebook */}
+                  <button
+                    type="button"
+                    onClick={() => handleShareClick('facebook')}
+                    className="group inline-flex items-center justify-center h-7 px-2 rounded-full bg-[#1877F2] hover:bg-[#166fe5] text-white transition-all duration-300 ease-out shadow-2xs hover:shadow-md transform hover:-translate-y-0.5 active:scale-95 cursor-pointer text-xs font-medium"
+                    title="Share on Facebook"
+                  >
+                    <svg className="w-3.5 h-3.5 fill-current shrink-0 transition-transform duration-300 group-hover:scale-110" viewBox="0 0 24 24">
+                      <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.99 3.66 9.12 8.44 9.88v-6.99H7.9v-2.89h2.54V9.8c0-2.51 1.49-3.89 3.78-3.89 1.09 0 2.23.19 2.23.19v2.47h-1.26c-1.24 0-1.63.77-1.63 1.56v1.88h2.78l-.44 2.89h-2.34V21.9C18.34 21.12 22 16.99 22 12z" />
+                    </svg>
+                    <span className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap text-[11px] transition-all duration-300 ease-out group-hover:max-w-20 group-hover:opacity-100 group-hover:ml-1">
+                      Facebook
+                    </span>
+                  </button>
 
-                {/* LinkedIn */}
-                <button
-                  type="button"
-                  onClick={() => handleShareClick('linkedin')}
-                  className="group inline-flex items-center justify-center h-7 px-2 rounded-full bg-[#0A66C2] hover:bg-[#084e96] text-white transition-all duration-300 ease-out shadow-2xs hover:shadow-md transform hover:-translate-y-0.5 active:scale-95 cursor-pointer text-xs font-medium"
-                  title="Share on LinkedIn"
-                >
-                  <svg className="w-3 h-3 fill-current shrink-0 transition-transform duration-300 group-hover:scale-110" viewBox="0 0 24 24">
-                    <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.46 10.9v8.37H9.25V10.9H6.46M7.86 6.66a1.62 1.62 0 1 0 0 3.24 1.62 1.62 0 0 0 0-3.24z" />
-                  </svg>
-                  <span className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap text-[11px] transition-all duration-300 ease-out group-hover:max-w-20 group-hover:opacity-100 group-hover:ml-1">
-                    LinkedIn
-                  </span>
-                </button>
+                  {/* Telegram */}
+                  <button
+                    type="button"
+                    onClick={() => handleShareClick('telegram')}
+                    className="group inline-flex items-center justify-center h-7 px-2 rounded-full bg-[#0088cc] hover:bg-[#0077b5] text-white transition-all duration-300 ease-out shadow-2xs hover:shadow-md transform hover:-translate-y-0.5 active:scale-95 cursor-pointer text-xs font-medium"
+                    title="Share on Telegram"
+                  >
+                    <Send size={12} className="-ml-0.5 shrink-0 transition-transform duration-300 group-hover:scale-110" />
+                    <span className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap text-[11px] transition-all duration-300 ease-out group-hover:max-w-20 group-hover:opacity-100 group-hover:ml-1">
+                      Telegram
+                    </span>
+                  </button>
+                </div>
 
-                {/* Twitter / X */}
-                <button
-                  type="button"
-                  onClick={() => handleShareClick('twitter')}
-                  className="group inline-flex items-center justify-center h-7 px-2 rounded-full bg-slate-900 hover:bg-black text-white transition-all duration-300 ease-out shadow-2xs hover:shadow-md transform hover:-translate-y-0.5 active:scale-95 cursor-pointer text-xs font-medium"
-                  title="Share on X"
-                >
-                  <svg className="w-3 h-3 fill-current shrink-0 transition-transform duration-300 group-hover:scale-110" viewBox="0 0 24 24">
-                    <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-                  </svg>
-                  <span className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap text-[11px] transition-all duration-300 ease-out group-hover:max-w-20 group-hover:opacity-100 group-hover:ml-1">
-                    Twitter
-                  </span>
-                </button>
+                {/* State, Exam & Topic Sub-Filter Pills (Aligned with Share Line) */}
+                {isSubjectTaxonomy(taxonomy.type) && (
+                  <div className="flex items-center gap-2 shrink-0 my-1 flex-wrap">
+                    {/* State Filter Dropdown (Subjectwise MCQ) */}
+                    <div className="flex items-center gap-1.5 bg-white border border-slate-300 hover:border-blue-500 rounded-full px-3 py-1 text-xs shadow-2xs transition-all">
+                      <SlidersHorizontal size={12} className="text-blue-600 shrink-0" />
+                      <select
+                        value={taxonomy.stateSlug || ''}
+                        onChange={(e) => {
+                          const nextState = e.target.value;
+                          const keepTopic = !taxonomy.stateSlug || !nextState ? (taxonomy.topicSlug || '') : '';
+                          router.push(
+                            buildSubjectMcqUrl({
+                              subjectSlug: taxonomy.subjectSlug || currentSlug,
+                              stateSlug: nextState,
+                              topicSlug: keepTopic,
+                              language,
+                            })
+                          );
+                        }}
+                        className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-hidden cursor-pointer max-w-[170px] sm:max-w-[200px] truncate"
+                      >
+                        <option value="">All States ▾</option>
+                        {STATES_LIST.map((st) => (
+                          <option key={st.slug} value={st.slug}>
+                            {st.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                {/* Reddit */}
-                <button
-                  type="button"
-                  onClick={() => handleShareClick('reddit')}
-                  className="group inline-flex items-center justify-center h-7 px-2 rounded-full bg-[#FF4500] hover:bg-[#e03d00] text-white transition-all duration-300 ease-out shadow-2xs hover:shadow-md transform hover:-translate-y-0.5 active:scale-95 cursor-pointer text-xs font-medium"
-                  title="Share on Reddit"
-                >
-                  <svg className="w-3.5 h-3.5 fill-current shrink-0 transition-transform duration-300 group-hover:scale-110" viewBox="0 0 24 24">
-                    <path d="M12 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0zm5.01 4.744c.688 0 1.25.561 1.25 1.249a1.25 1.25 0 0 1-2.498.056l-2.597-.547-.8 3.747c1.824.07 3.48.632 4.674 1.488.308-.309.73-.491 1.207-.491.968 0 1.754.786 1.754 1.754 0 .716-.435 1.333-1.01 1.614a3.111 3.111 0 0 1 .042.52c0 2.694-3.13 4.87-7.004 4.87-3.874 0-7.004-2.176-7.004-4.87 0-.183.015-.366.043-.534A1.748 1.748 0 0 1 4.028 12c0-.968.786-1.754 1.754-1.754.463 0 .898.196 1.207.49 1.207-.883 2.878-1.43 4.744-1.487l.885-4.182a.342.342 0 0 1 .14-.197.35.35 0 0 1 .238-.042l2.906.617a1.214 1.214 0 0 1 1.108-.701zM9.25 12C8.561 12 8 12.562 8 13.25c0 .687.561 1.248 1.25 1.248.687 0 1.248-.561 1.248-1.249 0-.688-.561-1.249-1.249-1.249zm5.5 0c-.687 0-1.248.561-1.248 1.25 0 .687.561 1.248 1.249 1.248.688 0 1.249-.561 1.249-1.249 0-.687-.562-1.249-1.25-1.249zm-5.466 3.99a.327.327 0 0 0-.231.094.33.33 0 0 0 0 .463c.842.842 2.484.913 2.961.913.477 0 2.105-.056 2.961-.913a.361.361 0 0 0 .029-.463.33.33 0 0 0-.464 0c-.547.533-1.684.73-2.512.73-.828 0-1.979-.196-2.512-.73a.326.326 0 0 0-.232-.095z" />
-                  </svg>
-                  <span className="max-w-0 opacity-0 overflow-hidden whitespace-nowrap text-[11px] transition-all duration-300 ease-out group-hover:max-w-20 group-hover:opacity-100 group-hover:ml-1">
-                    Reddit
-                  </span>
-                </button>
+                    {taxonomy.stateSlug && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          router.push(
+                            buildSubjectMcqUrl({
+                              subjectSlug: taxonomy.subjectSlug || currentSlug,
+                              stateSlug: '',
+                              topicSlug: taxonomy.topicSlug || '',
+                              language,
+                            })
+                          );
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-full px-2.5 py-1 transition-colors cursor-pointer"
+                        title="Clear State Filter"
+                      >
+                        <X size={12} /> Clear
+                      </button>
+                    )}
+
+                    {/* Topic Filter Dropdown (Subjectwise MCQ) */}
+                    <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 bg-white border border-slate-300 hover:border-emerald-500 rounded-full px-3 py-1 text-xs shadow-2xs transition-all">
+                        <SlidersHorizontal size={12} className="text-emerald-600 shrink-0" />
+                        <select
+                          value={taxonomy.topicSlug || ''}
+                          onChange={(e) => {
+                            const nextTopic = e.target.value;
+                            router.push(
+                              buildSubjectMcqUrl({
+                                subjectSlug: taxonomy.subjectSlug || currentSlug,
+                                stateSlug: taxonomy.stateSlug || '',
+                                topicSlug: nextTopic,
+                                language,
+                              })
+                            );
+                          }}
+                          className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-hidden cursor-pointer max-w-[170px] sm:max-w-[210px] truncate"
+                        >
+                          <option value="">All Topics ▾</option>
+                          {taxonomy.topicSlug &&
+                            !subjectTopics.some((top) => top.slug === taxonomy.topicSlug) && (
+                              <option value={taxonomy.topicSlug}>
+                                {taxonomy.topicName || taxonomy.topicSlug}
+                              </option>
+                            )}
+                          {subjectTopics.map((top) => (
+                            <option key={top.slug} value={top.slug}>
+                              {top.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {taxonomy.topicSlug && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            router.push(
+                              buildSubjectMcqUrl({
+                                subjectSlug: taxonomy.subjectSlug || currentSlug,
+                                stateSlug: taxonomy.stateSlug || '',
+                                topicSlug: '',
+                                language,
+                              })
+                            );
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-full px-2.5 py-1 transition-colors cursor-pointer"
+                          title="Clear Topic Filter"
+                        >
+                          <X size={12} /> Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {(taxonomy.type === 'state' ||
+                  taxonomy.type === 'state_exam' ||
+                  taxonomy.type === 'state_topic') && (
+                    <div className="flex items-center gap-2 shrink-0 my-1 flex-wrap">
+                      {/* Exam Filter Dropdown */}
+                      <div className="flex items-center gap-1.5 bg-white border border-slate-300 hover:border-blue-500 rounded-full px-3 py-1 text-xs shadow-2xs transition-all">
+                        <SlidersHorizontal size={12} className="text-blue-600 shrink-0" />
+                        <select
+                          value={taxonomy.type === 'state_exam' ? (taxonomy.examSlug || '') : ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const targetState = taxonomy.stateSlug || taxonomy.slug;
+                            const isHi = language === 'Hindi';
+                            if (val) {
+                              router.push(isHi
+                                ? `/state/${targetState}/${val}/hindi-language/mcq-questions`
+                                : `/state/${targetState}/${val}/mcq-questions`);
+                            } else {
+                              router.push(isHi
+                                ? `/state/${targetState}/hindi-language/mcq-questions`
+                                : `/state/${targetState}/mcq-questions`);
+                            }
+                          }}
+                          className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-hidden cursor-pointer"
+                        >
+                          <option value="">All State Exams ▾</option>
+                          {EXAMS_LIST.map((ex) => (
+                            <option key={ex.slug} value={ex.slug}>
+                              {ex.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {taxonomy.type === 'state_exam' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const isHi = language === 'Hindi';
+                            router.push(isHi
+                              ? `/state/${taxonomy.stateSlug || taxonomy.slug}/hindi-language/mcq-questions`
+                              : `/state/${taxonomy.stateSlug || taxonomy.slug}/mcq-questions`);
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-full px-2.5 py-1 transition-colors cursor-pointer"
+                          title="Clear Exam Filter"
+                        >
+                          <X size={12} /> Clear
+                        </button>
+                      )}
+
+                      {/* Topic Filter Dropdown (State pages only, aligned with Exam filter) */}
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 bg-white border border-slate-300 hover:border-emerald-500 rounded-full px-3 py-1 text-xs shadow-2xs transition-all">
+                          <SlidersHorizontal size={12} className="text-emerald-600 shrink-0" />
+                          <select
+                            value={taxonomy.type === 'state_topic' ? (taxonomy.topicSlug || '') : ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const targetState = taxonomy.stateSlug || taxonomy.slug;
+                              const isHi = language === 'Hindi';
+                              if (val) {
+                                router.push(isHi
+                                  ? `/state/${targetState}/${val}/hindi-language/mcq-questions`
+                                  : `/state/${targetState}/${val}/mcq-questions`);
+                              } else {
+                                router.push(isHi
+                                  ? `/state/${targetState}/hindi-language/mcq-questions`
+                                  : `/state/${targetState}/mcq-questions`);
+                              }
+                            }}
+                            className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-hidden cursor-pointer max-w-[170px] sm:max-w-[210px] truncate"
+                          >
+                            <option value="">All Topics ▾</option>
+                            {taxonomy.type === 'state_topic' &&
+                              taxonomy.topicSlug &&
+                              !stateTopics.some((top) => top.slug === taxonomy.topicSlug) && (
+                                <option value={taxonomy.topicSlug}>
+                                  {taxonomy.topicName || taxonomy.topicSlug}
+                                </option>
+                              )}
+                            {stateTopics.map((top) => (
+                              <option key={top.slug} value={top.slug}>
+                                {top.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        {taxonomy.type === 'state_topic' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const isHi = language === 'Hindi';
+                              router.push(isHi
+                                ? `/state/${taxonomy.stateSlug || taxonomy.slug}/hindi-language/mcq-questions`
+                                : `/state/${taxonomy.stateSlug || taxonomy.slug}/mcq-questions`);
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-full px-2.5 py-1 transition-colors cursor-pointer"
+                            title="Clear Topic Filter"
+                          >
+                            <X size={12} /> Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
               </div>
             </div>
 
-            {/* Dynamic Intro / SEO Callout Box with High Contrast */}
-            <div className="bg-[#f8fafc] border-l-4 border-blue-600 border-y border-r border-slate-200 rounded p-4 text-xs sm:text-sm text-slate-700 leading-relaxed space-y-2 mb-4 shadow-2xs">
-              <p className="font-semibold text-slate-900 text-sm sm:text-base">
-                <span className="text-blue-600 underline cursor-pointer">{taxonomy.name}</span>{' '}
-                Questions with Answers in {language} – Best for Competitive Exams{' '}
-                <span className="inline-block bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded ml-1">
-                  {taxonomy.tag}
-                </span>
-              </p>
-              <p className="text-slate-600 font-normal">
-                {taxonomy.description} Test your preparation, practice solved objective questions, and improve your accuracy for competitive examinations.
-              </p>
-              {showMoreIntro && (
-                <div className="pt-2 border-t border-slate-200 text-slate-600 space-y-1.5 animate-in fade-in">
-                  <p>
-                    All multiple choice questions feature verified answers, detailed step-by-step explanations, and
-                    important reference notes. Test your knowledge, track accuracy, and boost your exam scores today.
-                  </p>
+            {seoOverride?.featured_image && !isSubjectTaxonomy(taxonomy.type) && (
+              <div className="mb-4">
+                <StateTabFeaturedBanner
+                  image={seoOverride.featured_image}
+                  alt={seoOverride?.custom_h1 || taxonomy.name}
+                />
+              </div>
+            )}
+
+            {/* Custom Top Editorial Content Override (If configured by Admin) OR Default Intro Callout Box */}
+            {seoOverride?.top_content_html &&
+              seoOverride.top_content_html.replace(/<[^>]*>/g, '').trim().length > 0 ? (
+                <div className="mb-4">
+                  <StateTabTopDescription
+                    key={`${currentSlug}-${language}`}
+                    html={seoOverride.top_content_html}
+                    readMoreLabel={language === 'Hindi' ? 'और पढ़ें' : 'Read More'}
+                    showLessLabel={language === 'Hindi' ? 'कम दिखाएं' : 'Show Less'}
+                  />
                 </div>
-              )}
-              <button
-                type="button"
-                onClick={() => setShowMoreIntro(!showMoreIntro)}
-                className="text-blue-600 font-semibold hover:underline cursor-pointer inline-block text-xs"
-              >
-                {showMoreIntro ? 'Show less' : 'Show more...'}
-              </button>
-            </div>
+              ) : (
+              /* Dynamic Intro / SEO Callout Box with High Contrast (Shown when no custom dynamic description is present) */
+              <div className="bg-[#f8fafc] border-l-4 border-blue-600 border-y border-r border-slate-200 rounded p-4 text-xs sm:text-sm text-slate-700 leading-relaxed space-y-2 mb-4 shadow-2xs">
+                <p className="font-semibold text-slate-900 text-sm sm:text-base">
+                  <span className="text-blue-600 underline cursor-pointer">{taxonomy.name}</span>{' '}
+                  {language === 'Hindi'
+                    ? 'प्रश्नोत्तरी उत्तर एवं विस्तृत व्याख्या सहित'
+                    : `Questions with Answers in ${language} – Best for Competitive Exams`}{' '}
+                  <span className="inline-block bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded ml-1">
+                    {taxonomy.tag}
+                  </span>
+                </p>
+                <p className="text-slate-600 font-normal">
+                  {taxonomy.description}
+                </p>
+                {showMoreIntro && (
+                  <div className="pt-2 border-t border-slate-200 text-slate-600 space-y-1.5 animate-in fade-in">
+                    <p>
+                      {language === 'Hindi'
+                        ? 'सभी बहुविकल्पीय प्रश्नों में प्रमाणित उत्तर, विस्तृत चरण-दर-चरण समाधान एवं महत्वपूर्ण परीक्षा नोट्स शामिल हैं। अपनी तैयारी परखें और परीक्षा में उच्चतम अंक प्राप्त करें।'
+                        : 'All multiple choice questions feature verified answers, detailed step-by-step explanations, and important reference notes. Test your knowledge, track accuracy, and boost your exam scores today.'}
+                    </p>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowMoreIntro(!showMoreIntro)}
+                  className="mt-1 text-blue-600 font-semibold hover:text-blue-800 transition-colors cursor-pointer inline-flex items-center gap-1.5 text-xs group select-none"
+                >
+                  <span>
+                    {showMoreIntro ? (language === 'Hindi' ? 'कम दिखाएं' : 'Show less') : (language === 'Hindi' ? 'और पढ़ें...' : 'Show more...')}
+                  </span>
+                  <ChevronDown
+                    size={14}
+                    className={`transition-transform duration-200 ${showMoreIntro ? 'rotate-180' : 'group-hover:translate-y-0.5'
+                      }`}
+                  />
+                </button>
+              </div>
+            )}
 
             {/* Loading Indicator */}
             {loading ? (
@@ -1481,7 +2423,7 @@ export default function McqQuestionPage({
                       <button
                         type="button"
                         onClick={() => handleOpenAiAnalysis('subjects')}
-                        className="group relative px-2 sm:px-3 py-1 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:via-indigo-500 hover:to-blue-600 active:scale-95 text-white text-[11px] sm:text-xs font-extrabold rounded-lg border border-blue-500/40 transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                        className="group relative px-2 sm:px-3 py-1 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:via-indigo-500 hover:to-blue-600 active:scale-95 text-white text-[11px] sm:text-xs font-bold rounded-lg border border-blue-500/40 transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                         title="Edu AI Performance, Accuracy Graph & Speed Diagnostics"
                       >
                         <AnimatedAiEye size={13} className="text-white shrink-0" />
@@ -1519,79 +2461,70 @@ export default function McqQuestionPage({
                     </div>
                   </div>
 
-                  {/* Compact High-Density Metric Cards Grid */}
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5 sm:gap-2.5 pt-1.5">
+                  {/* Compact High-Density Metric Cards Grid - Reduced height with inline counts & Total Attempts */}
+                  <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-4 gap-1.5 sm:gap-2 pt-1.5">
 
-                    {/* 1. Correct Stat Card (Compact, No redundant subtext) */}
-                    <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-2 flex flex-col justify-between shadow-2xs hover:bg-emerald-50 transition">
-                      <div className="flex items-center justify-between text-emerald-800 text-[10px] sm:text-xs font-semibold">
-                        <span>Correct</span>
-                        <CheckCircle2 size={12} className="text-emerald-600" />
+                    {/* 1. Total Attempts Card */}
+                    <div className="bg-slate-50/80 border border-slate-200/90 rounded-lg px-2 py-1.5 sm:px-2.5 sm:py-1.5 flex items-center justify-between shadow-2xs hover:bg-slate-100/70 transition">
+                      <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+                        <span className="text-[10px] sm:text-xs font-semibold text-slate-700 whitespace-nowrap">
+                          <span className="hidden sm:inline">Total </span>Attempts
+                        </span>
+                        <span className="text-xs sm:text-sm font-black text-slate-900 tracking-tight">
+                          {stats.attempted}
+                          {/* <span className="text-[9px] sm:text-[10px] font-normal text-slate-400">/{stats.total}</span> */}
+                        </span>
                       </div>
-                      <div className="mt-0 flex items-baseline gap-1">
-                        <span className="text-base sm:text-xl font-black text-emerald-700 tracking-tight">
+                      <Layers size={13} className="text-slate-400 shrink-0 ml-0.5" />
+                    </div>
+
+                    {/* 2. Correct Stat Card (Compact with inline count to right of 'Correct') */}
+                    <div className="bg-emerald-50/70 border border-emerald-200/90 rounded-lg px-2 py-1.5 sm:px-2.5 sm:py-1.5 flex items-center justify-between shadow-2xs hover:bg-emerald-100/50 transition">
+                      <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+                        <span className="text-[10px] sm:text-xs font-semibold text-emerald-800 whitespace-nowrap">Correct</span>
+                        <span className="text-xs sm:text-sm font-black text-emerald-700 tracking-tight">
                           {stats.correct}
                         </span>
-                        <span className="text-[9px] sm:text-[11px] text-emerald-600 font-medium">answers</span>
                       </div>
+                      <CheckCircle2 size={13} className="text-emerald-600 shrink-0 ml-0.5" />
                     </div>
 
-                    {/* 2. Incorrect Stat Card (Compact, Clickable to review mistakes) */}
+                    {/* 3. Incorrect Stat Card (Compact with inline count to right of 'Incorrect') */}
                     <div
                       onClick={stats.incorrect > 0 ? () => handleOpenAiAnalysis('mistakes') : undefined}
-                      className={`bg-rose-50/60 border border-rose-200/80 rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-2 flex flex-col justify-between shadow-2xs hover:bg-rose-50 transition ${stats.incorrect > 0 ? 'cursor-pointer hover:border-rose-300 hover:shadow-xs' : ''}`}
+                      className={`bg-rose-50/70 border border-rose-200/90 rounded-lg px-2 py-1.5 sm:px-2.5 sm:py-1.5 flex items-center justify-between shadow-2xs hover:bg-rose-100/50 transition ${stats.incorrect > 0 ? 'cursor-pointer hover:border-rose-300 hover:shadow-xs' : ''}`}
                       title={stats.incorrect > 0 ? "Click to review your mistakes in Edu AI Diagnostics" : "0 mistakes"}
                     >
-                      <div className="flex items-center justify-between text-rose-800 text-[10px] sm:text-xs font-semibold">
-                        <span>Incorrect</span>
-                        <XCircle size={12} className="text-rose-600" />
-                      </div>
-                      <div className="mt-0 flex items-baseline gap-1">
-                        <span className="text-base sm:text-xl font-black text-rose-700 tracking-tight">
+                      <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+                        <span className="text-[10px] sm:text-xs font-semibold text-rose-800 whitespace-nowrap">Incorrect</span>
+                        <span className="text-xs sm:text-sm font-black text-rose-700 tracking-tight">
                           {stats.incorrect}
                         </span>
-                        <span className="text-[9px] sm:text-[11px] text-rose-600 font-medium">
-                          {stats.incorrect > 0 ? 'mistakes (review)' : 'mistakes'}
-                        </span>
                       </div>
+                      <XCircle size={13} className="text-rose-600 shrink-0 ml-0.5" />
                     </div>
 
-                    {/* 3. Accuracy Stat Card (Desktop Only - hidden on mobile) */}
-                    <div className="hidden lg:flex bg-blue-50/60 border border-blue-200/80 rounded-lg px-3 py-2 flex-col justify-between shadow-2xs hover:bg-blue-50 transition">
-                      <div className="flex items-center justify-between text-blue-800 text-[11px] sm:text-xs font-semibold">
-                        <span>Accuracy</span>
-                        <span className="text-xs font-extrabold text-blue-700">%</span>
-                      </div>
-                      <div className="mt-0.5 flex items-baseline gap-1">
-                        <span className="text-lg sm:text-xl font-black text-blue-700 tracking-tight">
+                    {/* 4. Accuracy Stat Card (Compact inline layout) */}
+                    <div className="hidden sm:flex bg-blue-50/70 border border-blue-200/90 rounded-lg px-2 py-1.5 sm:px-2.5 sm:py-1.5 items-center justify-between shadow-2xs hover:bg-blue-100/50 transition">
+                      <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+                        <span className="text-[10px] sm:text-xs font-semibold text-blue-800 whitespace-nowrap">Accuracy</span>
+                        <span className="text-xs sm:text-sm font-black text-blue-700 tracking-tight">
                           {stats.percentage}%
                         </span>
                       </div>
-                      <div className="mt-1 w-full bg-blue-200/60 rounded-full h-1 overflow-hidden">
-                        <div
-                          className="bg-blue-600 h-full rounded-full transition-all duration-500 ease-out"
-                          style={{ width: `${stats.percentage}%` }}
-                        />
-                      </div>
+                      <span className="text-[11px] font-bold text-blue-600 shrink-0 ml-0.5">%</span>
                     </div>
 
-                    {/* 4. Result & Performance Card (Desktop Only - hidden on mobile) */}
-                    <div className={`hidden lg:flex rounded-lg px-3 py-2 border flex-col justify-between shadow-2xs transition ${stats.resultColor}`}>
-                      <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold">
-                        <span>Performance</span>
-                        <span className="text-xs">{stats.resultIcon}</span>
-                      </div>
-                      <div className="mt-0.5 flex items-baseline justify-between gap-1">
-                        <span className="text-xs sm:text-sm font-black tracking-tight leading-tight truncate">
+                    {/* 5. Result & Performance Card (Compact inline layout) */}
+                    {/* <div className={`hidden lg:flex rounded-lg px-2 py-1.5 sm:px-2.5 sm:py-1.5 border items-center justify-between shadow-2xs transition ${stats.resultColor}`}>
+                      <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+                        <span className="text-[10px] sm:text-xs font-semibold text-slate-700 shrink-0">Score</span>
+                        <span className="text-xs font-black tracking-tight ">
                           {stats.resultText}
                         </span>
-                        {stats.attempted > 0 && stopwatchSeconds > 0 && (
-                          <span className="font-mono text-[9px] font-bold opacity-80 shrink-0">
-                            ~{Math.max(1, Math.round(stopwatchSeconds / stats.attempted))}s/Q
-                          </span>
-                        )}
                       </div>
-                    </div>
+                      <span className="text-xs shrink-0 ml-0.5">{stats.resultIcon}</span>
+                    </div> */}
 
                   </div>
 
@@ -1612,9 +2545,11 @@ export default function McqQuestionPage({
 
                 {questions.map((q, idx) => {
                   const qId = q._id || q.sql_id || idx;
-                  const questionNum = (page - 1) * pageSize + idx + 1;
+                  const questionNum = idx + 1;
                   const selectedOpt = userAnswers[qId];
                   const isRevealed = !!revealedAnswers[qId];
+                  const isNewlyLoaded = idx >= newlyLoadedStartIndex && newlyLoadedStartIndex > 0;
+                  const staggerDelay = isNewlyLoaded ? Math.min((idx - newlyLoadedStartIndex) * 25, 400) : 0;
 
                   let correctIndex = -1;
                   if (Array.isArray(q.options)) {
@@ -1633,8 +2568,13 @@ export default function McqQuestionPage({
 
                   return (
                     <React.Fragment key={qId}>
-                      {/* Single Question Box with Clean Layout (No bottom border) */}
-                      <div id={`question-box-${idx}`} className="space-y-3 pb-4 p-1 rounded-xl transition-colors duration-300">
+                      {/* Single Question Box with Clean Layout & Entrance Animation */}
+                      <div
+                        id={`question-box-${idx}`}
+                        style={isNewlyLoaded ? { animationDelay: `${staggerDelay}ms` } : undefined}
+                        className={`space-y-3 pb-4 p-1 rounded-xl transition-colors duration-300 ${isNewlyLoaded ? 'animate-mcq-card' : ''
+                          }`}
+                      >
                         {/* Question Title */}
                         <div className="flex items-start gap-2">
                           <h2 className="text-sm sm:text-[16px] font-bold text-slate-900 leading-snug">
@@ -1642,6 +2582,73 @@ export default function McqQuestionPage({
                             {q.content || 'Question content'}
                           </h2>
                         </div>
+
+                        {/* Question Previous Years & Multi-Exam Appearance (Clean Professional Italic Citation with Tier Ordering) */}
+                        {((Array.isArray(q.years) && q.years.length > 0) || (Array.isArray(q.examination_names) && q.examination_names.length > 0) || (q.repeat_count > 1)) && (() => {
+                          const rawExams = Array.isArray(q.examination_names) ? q.examination_names.filter(Boolean) : [];
+                          const examList = sortExamsInProfessionalOrder(rawExams);
+                          const rawYears = Array.isArray(q.years) ? q.years.filter(Boolean) : [];
+                          const yearList = sortYearsDescending(rawYears);
+
+                          // Keep citation compact: show up to 4 exams, then "+N more"
+                          const maxExams = 4;
+                          let examsStr = '';
+                          if (examList.length > 0) {
+                            if (examList.length <= maxExams) {
+                              examsStr = examList.join(', ');
+                            } else {
+                              examsStr = `${examList.slice(0, maxExams).join(', ')} +${examList.length - maxExams} more`;
+                            }
+                          }
+
+                          // Show up to 3 years
+                          const maxYears = 3;
+                          let yearsStr = '';
+                          if (yearList.length > 0) {
+                            if (yearList.length <= maxYears) {
+                              yearsStr = yearList.join(', ');
+                            } else {
+                              yearsStr = `${yearList.slice(0, maxYears).join(', ')}...`;
+                            }
+                          }
+
+                          const metaParts = [];
+                          if (examsStr) metaParts.push(examsStr);
+                          if (yearsStr) metaParts.push(yearsStr);
+
+                          const hasExamsOrYears = metaParts.length > 0;
+                          if (!hasExamsOrYears && q.repeat_count > 1) {
+                            metaParts.push(`Asked ${q.repeat_count} Times`);
+                          }
+
+                          const fullTooltip = [
+                            examList.length > 0 ? `Exams: ${examList.join(', ')}` : null,
+                            yearList.length > 0 ? `Years: ${yearList.join(', ')}` : null,
+                            q.repeat_count > 1 ? `Asked ${q.repeat_count} Times` : null,
+                          ].filter(Boolean).join(' | ');
+
+                          return (
+                            <div className="text-[11.5px] sm:text-xs -mt-2 leading-tight flex items-center gap-1.5 flex-wrap">
+                              {metaParts.length > 0 && (
+                                <span className="inline-flex items-center text-slate-500 font-medium italic" title={fullTooltip}>
+                                  <span className="text-slate-400 not-italic mr-0.5">[</span>
+                                  {hasExamsOrYears && (
+                                    <span className="text-slate-500 not-italic font-normal mr-1">Asked in:</span>
+                                  )}
+                                  <span className="text-slate-600 hover:text-slate-900 transition-colors">
+                                    {metaParts.join(' • ')}
+                                  </span>
+                                  <span className="text-slate-400 not-italic ml-0.5">]</span>
+                                </span>
+                              )}
+                              {q.repeat_count > 1 && hasExamsOrYears && (
+                                <span className="inline-flex items-center gap-0.5 text-[10.5px] font-semibold text-amber-700 bg-amber-50/70 border border-amber-200/60 px-1.5 py-0.2 rounded">
+                                  <Flame size={10} className="text-amber-600" /> Asked {q.repeat_count} Times
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         {/* 2-Column Options Grid with Subtle, Professional Borders */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-2.5 pt-0.5">
@@ -1659,15 +2666,20 @@ export default function McqQuestionPage({
                                   key={optIdx}
                                   onClick={(e) => {
                                     e.preventDefault();
-                                    handleSelectOption(qId, optIdx);
+                                    if (!isAnswered) {
+                                      handleSelectOption(qId, optIdx);
+                                    }
                                   }}
-                                  className={`flex items-center justify-between gap-2.5 px-3 py-2 sm:py-2.5 rounded-xl border text-xs sm:text-sm cursor-pointer transition select-none ${showCorrectHighlight
-                                    ? 'bg-emerald-50/80 border-emerald-400 text-emerald-950 font-semibold shadow-2xs'
-                                    : showWrongHighlight
-                                      ? 'bg-rose-50/80 border-rose-300 text-rose-950 font-semibold shadow-2xs'
-                                      : isChecked
-                                        ? 'bg-blue-50/70 border-blue-500 text-blue-950 font-semibold shadow-2xs'
-                                        : 'bg-transparent border-transparent hover:bg-slate-100/70 text-slate-800 font-normal'
+                                  className={`flex items-center justify-between gap-2.5 px-3 py-2 sm:py-2.5 rounded-xl border text-xs sm:text-sm select-none transition ${isAnswered ? 'cursor-default' : 'cursor-pointer'
+                                    } ${showCorrectHighlight
+                                      ? 'bg-emerald-50/80 border-emerald-400 text-emerald-950 font-semibold shadow-2xs'
+                                      : showWrongHighlight
+                                        ? 'bg-rose-50/80 border-rose-300 text-rose-950 font-semibold shadow-2xs'
+                                        : isChecked
+                                          ? 'bg-blue-50/70 border-blue-500 text-blue-950 font-semibold shadow-2xs'
+                                          : isAnswered
+                                            ? 'bg-transparent border-transparent text-slate-500 font-normal opacity-70'
+                                            : 'bg-transparent border-transparent hover:bg-slate-100/70 text-slate-800 font-normal'
                                     }`}
                                 >
                                   <div className="flex items-center gap-2.5 min-w-0">
@@ -1675,8 +2687,11 @@ export default function McqQuestionPage({
                                       type="radio"
                                       name={`question-opt-${qId}`}
                                       checked={isChecked}
-                                      readOnly
-                                      className="accent-blue-600 w-4 h-4 cursor-pointer shrink-0 pointer-events-none"
+                                      disabled={isAnswered}
+                                      onChange={() => {
+                                        if (!isAnswered) handleSelectOption(qId, optIdx);
+                                      }}
+                                      className={`accent-blue-600 w-4 h-4 shrink-0 ${isAnswered ? 'cursor-default' : 'cursor-pointer'}`}
                                     />
                                     <span className="min-w-0 break-words leading-tight">
                                       <strong className="mr-1 text-slate-900 font-bold">{letter}.</strong>
@@ -1702,24 +2717,38 @@ export default function McqQuestionPage({
 
                         {/* View Answer / Action Bar - ONLY shown when user answers the question */}
                         {selectedOpt !== undefined && (
-                          <div className="flex items-center justify-between pt-0.5 animate-in fade-in duration-200">
-                            <button
-                              type="button"
-                              onClick={() => toggleViewAnswer(qId)}
-                              className="text-xs sm:text-sm font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1.5 transition cursor-pointer py-1 group"
-                            >
-                              {isRevealed ? (
-                                <>
-                                  <EyeOff size={14} className="group-hover:scale-110 transition-transform" />
-                                  <span>Hide Answer</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Eye size={14} className="group-hover:scale-110 transition-transform" />
-                                  <span>View Answer</span>
-                                </>
-                              )}
-                            </button>
+                          <div className="flex items-center justify-between pt-1 animate-in fade-in duration-200">
+                            <div className="flex items-center gap-3.5">
+                              <button
+                                type="button"
+                                onClick={() => toggleViewAnswer(qId)}
+                                className="text-xs sm:text-sm font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1.5 transition cursor-pointer py-1 group"
+                              >
+                                {isRevealed ? (
+                                  <>
+                                    <EyeOff size={14} className="group-hover:scale-110 transition-transform" />
+                                    <span>Hide Answer</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye size={14} className="group-hover:scale-110 transition-transform" />
+                                    <span>View Answer</span>
+                                  </>
+                                )}
+                              </button>
+
+                              <span className="text-slate-300 text-xs select-none">|</span>
+
+                              <button
+                                type="button"
+                                onClick={() => handleOpenReportModal(q, questionNum, qId, correctIndex)}
+                                className="text-xs sm:text-sm font-semibold text-slate-500 hover:text-rose-600 flex items-center gap-1.5 transition cursor-pointer py-1 group"
+                                title="Report question error or wrong answer key"
+                              >
+                                <Flag size={14} className="text-slate-400 group-hover:text-rose-500 group-hover:scale-110 transition-transform" />
+                                <span>Report</span>
+                              </button>
+                            </div>
                           </div>
                         )}
 
@@ -1741,6 +2770,33 @@ export default function McqQuestionPage({
                                 <strong className="text-emerald-950 font-semibold">Explanation:</strong> {q.ans_info}
                               </p>
                             )}
+                            {q.ans_info_image && (
+                              <div className="pl-6 pt-2">
+                                <div className="inline-block rounded-xl overflow-hidden border border-emerald-200 bg-white shadow-2xs group max-w-full">
+                                  <img
+                                    src={getImageUrl(q.ans_info_image)}
+                                    alt="Answer Explanation Diagram"
+                                    onClick={() => setZoomedImage(getImageUrl(q.ans_info_image))}
+                                    className="max-h-64 sm:max-h-80 w-auto max-w-full object-contain cursor-pointer transition-transform duration-200 hover:scale-[1.01]"
+                                    loading="lazy"
+                                  />
+                                  <div className="px-3 py-1.5 bg-emerald-50/80 border-t border-emerald-100 flex items-center justify-between text-[11px] text-emerald-800">
+                                    <span className="font-semibold flex items-center gap-1">
+                                      <ImageIcon size={12} />
+                                      <span>Explanation Diagram &amp; Illustration</span>
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setZoomedImage(getImageUrl(q.ans_info_image))}
+                                      className="text-emerald-700 hover:text-emerald-900 font-semibold flex items-center gap-1 cursor-pointer hover:underline"
+                                    >
+                                      <Maximize2 size={11} />
+                                      <span>Enlarge</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1749,27 +2805,29 @@ export default function McqQuestionPage({
                       {/* IN-FEED MOCK TEST BANNER (After Question #3, #10...)     */}
                       {/* ======================================================= */}
                       {showAdAfter && (
-                        <div className="my-5 p-3.5 sm:p-4 bg-white rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-2xs">
-                          <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-blue-600 text-white font-black flex items-center justify-center text-sm shadow-xs shrink-0">
-                              EM
+                        <DynamicAdSlot slotKey="mcq_in_feed" dimensions="728 x 90" minHeight="90px" className="my-5">
+                          <div className="p-3.5 sm:p-4 bg-white rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-2xs">
+                            <div className="flex items-center gap-3">
+                              <div className="w-10 h-10 rounded-xl bg-blue-600 text-white font-black flex items-center justify-center text-sm shadow-xs shrink-0">
+                                EM
+                              </div>
+                              <div>
+                                <p className="font-bold text-slate-900 text-xs sm:text-sm">
+                                  Practice 15,000+ Free Mock Tests &amp; Quizzes
+                                </p>
+                                <p className="text-[11px] text-slate-500">
+                                  Instant score analysis, all-India rank &amp; detailed solutions.
+                                </p>
+                              </div>
                             </div>
-                            <div>
-                              <p className="font-bold text-slate-900 text-xs sm:text-sm">
-                                Practice 15,000+ Free Mock Tests &amp; Quizzes
-                              </p>
-                              <p className="text-[11px] text-slate-500">
-                                Instant score analysis, all-India rank &amp; detailed solutions.
-                              </p>
-                            </div>
+                            <Link
+                              href="/mock-tests"
+                              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs rounded-xl transition shadow-xs shrink-0 self-start sm:self-auto inline-block text-center"
+                            >
+                              Start Free Test
+                            </Link>
                           </div>
-                          <Link
-                            href="/mock-tests"
-                            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs rounded-xl transition shadow-xs shrink-0 self-start sm:self-auto inline-block text-center"
-                          >
-                            Start Free Test
-                          </Link>
-                        </div>
+                        </DynamicAdSlot>
                       )}
                     </React.Fragment>
                   );
@@ -1778,82 +2836,152 @@ export default function McqQuestionPage({
             )}
 
             {/* ============================================================== */}
-            {/* HIGH-CONTRAST PROFESSIONAL PAGINATION BAR                      */}
+            {/* ZERO-DELAY BUFFERED LOAD MORE & PROGRESS BAR                   */}
             {/* ============================================================== */}
-            {totalPages > 1 && (
-              <div className="pt-6 pb-2 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4">
-                {/* Left Result Counter text */}
-                <div className="text-xs sm:text-sm text-slate-500 font-medium">
-                  Showing {startItem} to {endItem} of {totalQuestions} results
+            <div className="pt-5 pb-3 border-t border-slate-200/80 space-y-2.5">
+              {/* Progress Summary Info Card */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-1.5 text-xs text-slate-600">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-semibold text-slate-800">
+                    Showing {startItem} to {endItem}
+                  </span>
+                  <span className="text-slate-300">•</span>
+                  <span>of {totalQuestions} Questions</span>
                 </div>
-
-                {/* Right Pagination Button Group */}
-                <div className="inline-flex items-center rounded-md border border-slate-200 bg-white overflow-hidden text-xs sm:text-sm shadow-xs">
-                  <button
-                    type="button"
-                    disabled={page <= 1}
-                    onClick={() => handlePageChange(page - 1)}
-                    className="px-2.5 py-1.5 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed border-r border-slate-200 transition font-medium"
-                    title="Previous page"
-                  >
-                    ‹
-                  </button>
-
-                  {getPaginationItems(page, totalPages).map((item, index) => {
-                    if (item === '...') {
-                      return (
-                        <span
-                          key={`dots-${index}`}
-                          className="px-3 py-1.5 text-slate-400 border-r border-slate-200 font-medium select-none"
-                        >
-                          ...
-                        </span>
-                      );
-                    }
-
-                    const isCurrent = item === page;
-                    return (
-                      <button
-                        key={item}
-                        type="button"
-                        onClick={() => handlePageChange(item)}
-                        className={`px-3 py-1.5 transition border-r border-slate-200 last:border-r-0 font-medium ${isCurrent
-                          ? 'bg-blue-600 text-white font-semibold'
-                          : 'text-blue-600 hover:bg-slate-50'
-                          }`}
-                      >
-                        {item}
-                      </button>
-                    );
-                  })}
-
-                  <button
-                    type="button"
-                    disabled={page >= totalPages}
-                    onClick={() => handlePageChange(page + 1)}
-                    className="px-2.5 py-1.5 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition font-medium"
-                    title="Next page"
-                  >
-                    ›
-                  </button>
+                <div className="flex items-center gap-1.5 font-medium text-xs">
+                  <span className="text-blue-600 font-bold">
+                    {Math.min(100, Math.round((visibleCount / (totalQuestions || 1)) * 100))}% Loaded
+                  </span>
+                  {remainingQuestions > 0 && (
+                    <span className="text-slate-400">({remainingQuestions} remaining)</span>
+                  )}
                 </div>
               </div>
-            )}
+
+              {/* Syllabus / Question Bank Progress Bar */}
+              <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden border border-slate-200/60">
+                <div
+                  className="bg-gradient-to-r from-blue-600 to-indigo-600 h-full rounded-full transition-all duration-500 ease-out"
+                  style={{
+                    width: `${Math.min(100, Math.round((visibleCount / (totalQuestions || 1)) * 100))}%`,
+                  }}
+                />
+              </div>
+
+              {/* Action Button / End Message */}
+              {hasMore ? (
+                <div className="flex flex-col items-center justify-center pt-1.5 space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={handleLoadMore}
+                    disabled={loadingMore}
+                    className="group relative inline-flex items-center justify-center gap-2 px-5 py-2 bg-gradient-to-r from-blue-600 via-blue-600 to-indigo-600 hover:from-blue-700 hover:via-blue-700 hover:to-indigo-700 active:scale-[0.98] text-white text-xs sm:text-[13px] font-semibold rounded-lg shadow-xs hover:shadow-sm transition-all duration-150 cursor-pointer disabled:opacity-75 disabled:cursor-wait"
+                  >
+                    {loadingMore ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin text-white" />
+                        <span>Loading Next Questions...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown size={14} className="text-white/90 group-hover:translate-y-0.5 transition-transform shrink-0" />
+                        <span>Load More Questions (+{nextBatchCount})</span>
+                        <span className="text-[10.5px] bg-white/20 px-1.5 py-0.5 rounded-md font-medium text-white/95">
+                          {endItem} of {totalQuestions}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                  <p className="text-[10.5px] text-slate-400 font-normal">
+                    ⚡ Instant practice with zero latency • Answers &amp; scorecard preserved
+                  </p>
+                </div>
+              ) : totalQuestions > 0 ? (
+                <div className="py-6 px-4 bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border border-emerald-200/80 rounded-2xl text-center space-y-2 shadow-2xs animate-in fade-in">
+                  <div className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-emerald-100 text-emerald-700 font-bold mb-0.5 shadow-2xs">
+                    ✓
+                  </div>
+                  <h4 className="text-sm sm:text-base font-bold text-slate-900">
+                    All {totalQuestions} Questions Loaded!
+                  </h4>
+                  <p className="text-xs text-slate-600 max-w-md mx-auto">
+                    You have unlocked all verified multiple-choice questions for {taxonomy.name}. Review your performance score above or try our Edu AI diagnostics.
+                  </p>
+                  <div className="pt-2 flex items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (typeof window !== 'undefined') {
+                          window.scrollTo({ top: 120, behavior: 'smooth' });
+                        }
+                      }}
+                      className="px-3.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg transition shadow-2xs cursor-pointer active:scale-95"
+                    >
+                      ↑ Back to Top
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAiAnalysis('subjects')}
+                      className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-semibold rounded-lg transition shadow-2xs cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Sparkles size={13} />
+                      <span>Edu AI Analysis</span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Custom Manual Bottom Content / Syllabus Notes (If configured by Admin) */}
+              {seoOverride?.bottom_content_html && (
+                <div
+                  className="mt-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 shadow-2xs state-about-editor-content"
+                  dangerouslySetInnerHTML={{
+                    __html: formatEditorRichHtml(seoOverride.bottom_content_html),
+                  }}
+                />
+              )}
+
+              {/* Interactive FAQ Accordion (If configured by Admin) */}
+              {Array.isArray(seoOverride?.faqs) && seoOverride.faqs.length > 0 && (
+                <div className="mt-6 bg-white border border-slate-200 rounded-xl p-5 shadow-2xs">
+                  <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-3 flex items-center gap-2">
+                    <HelpCircle size={18} className="text-blue-600" />
+                    Frequently Asked Questions ({taxonomy.name})
+                  </h3>
+                  <div className="space-y-2.5">
+                    {seoOverride.faqs.map((faq, fIdx) => (
+                      <details key={fIdx} className="group border border-slate-200 rounded-lg overflow-hidden bg-slate-50/50 open:bg-white transition-colors">
+                        <summary className="p-3 text-xs sm:text-sm font-semibold text-slate-900 cursor-pointer select-none list-none flex items-center justify-between hover:text-blue-600">
+                          <span>{faq.question}</span>
+                          <ChevronDown size={14} className="text-slate-400 group-open:rotate-180 transition-transform shrink-0 ml-2" />
+                        </summary>
+                        <div className="px-3 pb-3 text-xs sm:text-sm text-slate-600 border-t border-slate-100 pt-2 leading-relaxed">
+                          {faq.answer}
+                        </div>
+                      </details>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </main>
 
           {/* ============================================================== */}
           {/* RIGHT COLUMN: Tabbed Sidebar with Visible Images               */}
           {/* ============================================================== */}
           <aside className="col-span-1 lg:col-span-3 space-y-6 sticky top-20">
+            {/* Top Right Square Ad Space */}
+            <SidebarTopSquareAd />
+
             <div className="bg-[#f0f2f5] border border-slate-300 rounded-lg overflow-hidden shadow-2xs">
               {/* Tabs matching Syllabus Page */}
               <div className="flex items-center bg-[#e4e7ec] border-b border-slate-300">
                 <button
                   type="button"
                   onClick={() => setRightTab('expiring')}
-                  className={`flex-1 py-3.5 px-3 text-center text-xs sm:text-sm whitespace-nowrap transition ${rightTab === 'expiring'
-                    ? 'bg-[#f0f2f5] text-slate-900 rounded-tl-lg font-medium'
-                    : 'text-blue-600 hover:text-blue-700 font-medium'
+                  className={`flex-1 py-3.5 px-3 text-center text-xs sm:text-sm whitespace-nowrap transition cursor-pointer border-b-2 ${rightTab === 'expiring'
+                    ? 'bg-[#f0f2f5] text-blue-600 font-bold border-blue-600 rounded-tl-lg'
+                    : 'text-slate-600 hover:text-slate-900 font-medium border-transparent'
                     }`}
                 >
                   Jobs Expiring Soon
@@ -1861,9 +2989,9 @@ export default function McqQuestionPage({
                 <button
                   type="button"
                   onClick={() => setRightTab('mcq')}
-                  className={`flex-1 py-3.5 px-3 text-center text-xs sm:text-sm whitespace-nowrap transition ${rightTab === 'mcq'
-                    ? 'bg-[#f0f2f5] text-slate-900 rounded-tr-lg font-medium'
-                    : 'text-blue-600 hover:text-blue-700 font-medium'
+                  className={`flex-1 py-3.5 px-3 text-center text-xs sm:text-sm whitespace-nowrap transition cursor-pointer border-b-2 ${rightTab === 'mcq'
+                    ? 'bg-[#f0f2f5] text-blue-600 font-bold border-blue-600 rounded-tr-lg'
+                    : 'text-slate-600 hover:text-slate-900 font-medium border-transparent'
                     }`}
                 >
                   Discover More
@@ -1880,8 +3008,8 @@ export default function McqQuestionPage({
                         {taxonomy?.type === 'state' && taxonomy?.title
                           ? `${expiringJobs.length} ${taxonomy.title} Jobs expiring in 30 Days`
                           : expiringJobs.length > 0
-                          ? `${expiringJobs.length} Jobs are expiring soon`
-                          : 'Latest Government Jobs'}
+                            ? `${expiringJobs.length} Jobs are expiring soon`
+                            : 'Latest Government Jobs'}
                       </span>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <Link
@@ -1974,30 +3102,32 @@ export default function McqQuestionPage({
             </div>
 
             {/* Sponsored Helicopter Banner matching Syllabus Page */}
-            <div className="bg-[#e7f9ee] border border-[#a3e6be] rounded border-dashed p-4 text-center relative overflow-hidden shadow-2xs">
-              <div className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider mb-1.5">
-                Sponsored Banner
-              </div>
-              <h4 className="font-bold text-slate-800 text-xs">
-                Book a Helicopter in Greece
-              </h4>
-              <p className="text-[11px] text-slate-600 mt-1">
-                Luxury charters &amp; private flight tours available online.
-              </p>
-              <button
-                type="button"
-                className="mt-3 bg-black hover:bg-zinc-800 text-white font-bold text-xs px-4 py-1.5 rounded transition shadow-2xs"
-              >
-                Book Now
-              </button>
-            </div>
+            <DynamicAdSlot slotKey="mcq_sidebar_sponsored" dimensions="300 x 250" minHeight="250px">
+              {/* <div className="bg-[#e7f9ee] border border-[#a3e6be] rounded border-dashed p-4 min-h-[250px] flex flex-col items-center justify-center text-center relative overflow-hidden shadow-2xs">
+                <div className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider mb-1.5">
+                  Sponsored Banner
+                </div>
+                <h4 className="font-bold text-slate-800 text-xs">
+                  Book a Helicopter in Greece
+                </h4>
+                <p className="text-[11px] text-slate-600 mt-1">
+                  Luxury charters &amp; private flight tours available online.
+                </p>
+                <button
+                  type="button"
+                  className="mt-3 bg-black hover:bg-zinc-800 text-white font-bold text-xs px-4 py-1.5 rounded transition shadow-2xs"
+                >
+                  Book Now
+                </button>
+              </div> */}
+            </DynamicAdSlot>
           </aside>
 
         </div>
       </div>
 
       {/* 3. Footer */}
-      <Footer />
+      {!hideHeaderFooter && <Footer />}
 
       {/* 📱 Mobile Floating Topic/Filter Trigger (Always available under thumb as user scrolls) */}
       <div className="fixed bottom-5 right-4 z-40 lg:hidden">
@@ -2008,7 +3138,7 @@ export default function McqQuestionPage({
             setMobileFilterSearch('');
             setIsMobileFilterOpen(true);
           }}
-          className="px-4 py-2.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 active:scale-95 text-white font-extrabold text-xs rounded-full shadow-xl flex items-center gap-2 border border-white/20 transition-all cursor-pointer ring-2 ring-blue-400/30"
+          className="px-4 py-2.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 active:scale-95 text-white font-bold text-xs rounded-full shadow-xl flex items-center gap-2 border border-white/20 transition-all cursor-pointer ring-2 ring-blue-400/30"
         >
           <SlidersHorizontal size={14} className="text-white" />
           <span>74 Topics</span>
@@ -2045,7 +3175,7 @@ export default function McqQuestionPage({
                     Select Topic or Exam
                   </h3>
                   <p className="text-[11px] text-slate-500 font-medium">
-                    74 Total Categories • 3800+ Questions
+                    74 Total Categories • {siteTotalCount ? `${siteTotalCount.toLocaleString()}+ Questions` : '11,000+ Questions'}
                   </p>
                 </div>
               </div>
@@ -2172,10 +3302,15 @@ export default function McqQuestionPage({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {mobileFilteredItems.map((item) => {
                     const isSelected =
-                      currentSlug === item.slug &&
-                      ((mobileFilterTab === 'state' && taxonomy.type === 'state') ||
-                        (mobileFilterTab === 'exam' && taxonomy.type === 'exam') ||
-                        (mobileFilterTab === 'subject' && taxonomy.type === 'subject'));
+                      ((taxonomy.stateSlug || currentSlug) === item.slug &&
+                        mobileFilterTab === 'state' &&
+                        (taxonomy.type === 'state' ||
+                          taxonomy.type === 'state_exam' ||
+                          taxonomy.type === 'state_topic')) ||
+                      (mobileFilterTab === 'exam' && taxonomy.type === 'exam' && currentSlug === item.slug) ||
+                      (mobileFilterTab === 'subject' &&
+                        isSubjectTaxonomy(taxonomy.type) &&
+                        (taxonomy.subjectSlug || currentSlug) === item.slug);
 
                     return (
                       <button
@@ -2308,7 +3443,7 @@ export default function McqQuestionPage({
                 <button
                   type="button"
                   onClick={() => handleOpenAiAnalysis('subjects')}
-                  className="px-2.5 sm:px-3.5 py-1 sm:py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-extrabold rounded-xl transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
+                  className="px-2.5 sm:px-3.5 py-1 sm:py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
                 >
                   <AnimatedAiEye size={13} className="text-white shrink-0" />
                   <span className="hidden sm:inline">
@@ -2346,7 +3481,7 @@ export default function McqQuestionPage({
             <div className="max-w-4xl mx-auto space-y-4 sm:space-y-6">
               {questions.map((q, idx) => {
                 const qId = q._id || q.sql_id || idx;
-                const questionNum = (page - 1) * pageSize + idx + 1;
+                const questionNum = idx + 1;
                 const selectedOpt = userAnswers[qId];
                 const isRevealed = !!revealedAnswers[qId];
 
@@ -2392,17 +3527,19 @@ export default function McqQuestionPage({
                           return (
                             <label
                               key={optIdx}
-                              onClick={(e) => {
-                                e.preventDefault();
-                                handleSelectOption(qId, optIdx);
+                              onClick={() => {
+                                if (!isAnswered) handleSelectOption(qId, optIdx);
                               }}
-                              className={`flex items-center justify-between gap-2.5 sm:gap-3 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-lg border text-xs sm:text-sm cursor-pointer transition-all duration-150 select-none ${showCorrectHighlight
-                                ? 'bg-emerald-50/90 border-emerald-400 text-emerald-950 font-semibold shadow-2xs'
-                                : showWrongHighlight
-                                  ? 'bg-rose-50/90 border-rose-300 text-rose-950 font-semibold shadow-2xs'
-                                  : isChecked
-                                    ? 'bg-blue-50/70 border-blue-500 text-blue-950 font-semibold shadow-2xs'
-                                    : 'bg-transparent border-transparent hover:bg-slate-100/70 text-slate-800 font-normal'
+                              className={`flex items-center justify-between gap-2.5 sm:gap-3 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-lg border text-xs sm:text-sm select-none transition-all duration-150 ${isAnswered ? 'cursor-default' : 'cursor-pointer'
+                                } ${showCorrectHighlight
+                                  ? 'bg-emerald-50/90 border-emerald-400 text-emerald-950 font-semibold shadow-2xs'
+                                  : showWrongHighlight
+                                    ? 'bg-rose-50/90 border-rose-300 text-rose-950 font-semibold shadow-2xs'
+                                    : isChecked
+                                      ? 'bg-blue-50/70 border-blue-500 text-blue-950 font-semibold shadow-2xs'
+                                      : isAnswered
+                                        ? 'bg-transparent border-transparent text-slate-500 font-normal opacity-70'
+                                        : 'bg-transparent border-transparent hover:bg-slate-100/70 text-slate-800 font-normal'
                                 }`}
                             >
                               <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -2454,25 +3591,27 @@ export default function McqQuestionPage({
                     <div className="flex items-center justify-between pt-2 sm:pt-2.5 border-t border-slate-100 flex-wrap gap-2">
                       <div className="flex items-center gap-2">
                         {selectedOpt !== undefined && (
-                          <button
-                            type="button"
-                            onClick={() => toggleViewAnswer(qId)}
-                            className="px-3.5 sm:px-4 py-2 min-h-[34px] bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer animate-in fade-in duration-200"
-                          >
-                            <Lightbulb size={13} className="text-white shrink-0" />
-                            <span>{isRevealed ? 'Hide Answer' : 'View Answer'}</span>
-                          </button>
-                        )}
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => toggleViewAnswer(qId)}
+                              className="px-3.5 sm:px-4 py-2 min-h-[34px] bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer animate-in fade-in duration-200"
+                            >
+                              <Lightbulb size={13} className="text-white shrink-0" />
+                              <span>{isRevealed ? 'Hide Answer' : 'View Answer'}</span>
+                            </button>
 
-                        <button
-                          type="button"
-                          onClick={() => handleOpenReportModal(q, questionNum, qId, correctIndex)}
-                          className="px-3.5 sm:px-4 py-2 min-h-[34px] bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 hover:border-rose-300 active:scale-95 text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
-                          title="Report question mistake or wrong answer"
-                        >
-                          <Flag size={13} className="text-rose-500 shrink-0" />
-                          <span>Report</span>
-                        </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenReportModal(q, questionNum, qId, correctIndex)}
+                              className="px-3.5 sm:px-4 py-2 min-h-[34px] bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 hover:border-rose-300 active:scale-95 text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer animate-in fade-in duration-200"
+                              title="Report question mistake or wrong answer"
+                            >
+                              <Flag size={13} className="text-rose-500 shrink-0" />
+                              <span>Report</span>
+                            </button>
+                          </>
+                        )}
 
                         <button
                           type="button"
@@ -2515,11 +3654,62 @@ export default function McqQuestionPage({
                             <strong className="text-emerald-950 font-semibold">Explanation:</strong> {q.ans_info}
                           </p>
                         )}
+                        {q.ans_info_image && (
+                          <div className="pl-6 pt-2">
+                            <div className="inline-block rounded-xl overflow-hidden border border-emerald-200 bg-white shadow-2xs group max-w-full">
+                              <img
+                                src={getImageUrl(q.ans_info_image)}
+                                alt="Answer Explanation Diagram"
+                                onClick={() => setZoomedImage(getImageUrl(q.ans_info_image))}
+                                className="max-h-64 sm:max-h-80 w-auto max-w-full object-contain cursor-pointer transition-transform duration-200 hover:scale-[1.01]"
+                                loading="lazy"
+                              />
+                              <div className="px-3 py-1.5 bg-emerald-50/80 border-t border-emerald-100 flex items-center justify-between text-[11px] text-emerald-800">
+                                <span className="font-semibold flex items-center gap-1">
+                                  <ImageIcon size={12} />
+                                  <span>Explanation Diagram &amp; Illustration</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setZoomedImage(getImageUrl(q.ans_info_image))}
+                                  className="text-emerald-700 hover:text-emerald-900 font-semibold flex items-center gap-1 cursor-pointer hover:underline"
+                                >
+                                  <Maximize2 size={11} />
+                                  <span>Enlarge</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 );
               })}
+
+              {/* Fullscreen Load More button */}
+              {hasMore && (
+                <div className="pt-4 pb-8 text-center">
+                  <button
+                    type="button"
+                    onClick={handleLoadMore}
+                    disabled={loadingMore}
+                    className="inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs sm:text-sm rounded-xl shadow-xs transition cursor-pointer disabled:opacity-75"
+                  >
+                    {loadingMore ? (
+                      <>
+                        <Loader2 size={16} className="animate-spin text-white" />
+                        <span>Loading Next Questions...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown size={16} />
+                        <span>Load More Questions (+{nextBatchCount})</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -2566,16 +3756,28 @@ export default function McqQuestionPage({
                 {activeDiscussQuestion.content}
               </div>
 
-              {/* Verified Explanation Note */}
-              {activeDiscussQuestion.ans_info && (
-                <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl text-xs sm:text-sm space-y-1">
+              {/* Verified Explanation Note & Diagram */}
+              {(activeDiscussQuestion.ans_info || activeDiscussQuestion.ans_info_image) && (
+                <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl text-xs sm:text-sm space-y-2">
                   <span className="font-bold text-emerald-900 flex items-center gap-1.5">
                     <CheckCircle2 size={14} className="text-emerald-600" />
                     Verified Solution &amp; Key Concept:
                   </span>
-                  <p className="text-slate-700 font-normal leading-relaxed pl-5">
-                    {activeDiscussQuestion.ans_info}
-                  </p>
+                  {activeDiscussQuestion.ans_info && (
+                    <p className="text-slate-700 font-normal leading-relaxed pl-5">
+                      {activeDiscussQuestion.ans_info}
+                    </p>
+                  )}
+                  {activeDiscussQuestion.ans_info_image && (
+                    <div className="pl-5 pt-1">
+                      <img
+                        src={getImageUrl(activeDiscussQuestion.ans_info_image)}
+                        alt="Solution Diagram"
+                        onClick={() => setZoomedImage(getImageUrl(activeDiscussQuestion.ans_info_image))}
+                        className="max-h-56 w-auto max-w-full rounded-lg border border-emerald-200 bg-white object-contain cursor-pointer hover:opacity-95 shadow-2xs"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2701,16 +3903,14 @@ export default function McqQuestionPage({
                           key={reason}
                           type="button"
                           onClick={() => setReportReason(reason)}
-                          className={`px-3 py-2 rounded-lg border text-left transition flex items-center gap-2 cursor-pointer text-xs ${
-                            isSelected
-                              ? 'bg-rose-50/90 border-rose-300 text-rose-900 font-semibold ring-1 ring-rose-400/30'
-                              : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
-                          }`}
+                          className={`px-3 py-2 rounded-lg border text-left transition flex items-center gap-2 cursor-pointer text-xs ${isSelected
+                            ? 'bg-rose-50/90 border-rose-300 text-rose-900 font-semibold ring-1 ring-rose-400/30'
+                            : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
+                            }`}
                         >
                           <div
-                            className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
-                              isSelected ? 'border-rose-600 bg-rose-600' : 'border-slate-300 bg-white'
-                            }`}
+                            className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${isSelected ? 'border-rose-600 bg-rose-600' : 'border-slate-300 bg-white'
+                              }`}
                           >
                             {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
                           </div>
@@ -2744,16 +3944,14 @@ export default function McqQuestionPage({
                               setIsCustomOption(false);
                               setReportSelectedOption(optIdx);
                             }}
-                            className={`flex items-start gap-2.5 px-3 py-2 rounded-lg border cursor-pointer transition select-none ${
-                              isChecked
-                                ? 'bg-emerald-50/90 border-emerald-400 text-emerald-950 font-semibold shadow-2xs'
-                                : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
-                            }`}
+                            className={`flex items-start gap-2.5 px-3 py-2 rounded-lg border cursor-pointer transition select-none ${isChecked
+                              ? 'bg-emerald-50/90 border-emerald-400 text-emerald-950 font-semibold shadow-2xs'
+                              : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
+                              }`}
                           >
                             <div
-                              className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
-                                isChecked ? 'border-emerald-600 bg-emerald-600' : 'border-slate-300 bg-white'
-                              }`}
+                              className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${isChecked ? 'border-emerald-600 bg-emerald-600' : 'border-slate-300 bg-white'
+                                }`}
                             >
                               {isChecked && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
                             </div>
@@ -2774,16 +3972,14 @@ export default function McqQuestionPage({
                         setIsCustomOption(true);
                         setReportSelectedOption(-1);
                       }}
-                      className={`flex items-start gap-2.5 px-3 py-2 rounded-lg border cursor-pointer transition select-none ${
-                        isCustomOption
-                          ? 'bg-blue-50/90 border-blue-400 text-blue-950 font-semibold shadow-2xs ring-1 ring-blue-400/20'
-                          : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
-                      }`}
+                      className={`flex items-start gap-2.5 px-3 py-2 rounded-lg border cursor-pointer transition select-none ${isCustomOption
+                        ? 'bg-blue-50/90 border-blue-400 text-blue-950 font-semibold shadow-2xs ring-1 ring-blue-400/20'
+                        : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
+                        }`}
                     >
                       <div
-                        className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
-                          isCustomOption ? 'border-blue-600 bg-blue-600' : 'border-slate-300 bg-white'
-                        }`}
+                        className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${isCustomOption ? 'border-blue-600 bg-blue-600' : 'border-slate-300 bg-white'
+                          }`}
                       >
                         {isCustomOption && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
                       </div>
@@ -2857,6 +4053,60 @@ export default function McqQuestionPage({
           </div>
         </div>
       )}
+      {/* Lightbox Modal for Fullscreen Explanation Diagram Zoom */}
+      {zoomedImage && (
+        <div
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-black/85 backdrop-blur-xs p-3 sm:p-6 animate-in fade-in duration-150"
+          onClick={() => setZoomedImage(null)}
+        >
+          <div
+            className="relative max-w-5xl max-h-[92vh] bg-white rounded-2xl overflow-hidden shadow-2xl flex flex-col animate-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <span className="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-1.5">
+                <ImageIcon size={15} className="text-[#2271b1]" />
+                <span>Solution Diagram &amp; Illustration</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoomedImage(null)}
+                className="p-1 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200 transition cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-2 sm:p-4 overflow-auto flex items-center justify-center max-h-[82vh] bg-slate-900/5">
+              <img
+                src={zoomedImage}
+                alt="Enlarged Solution Diagram"
+                className="max-h-[78vh] max-w-full w-auto object-contain rounded-lg shadow-sm"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Keyframe animation for newly revealed MCQ cards */}
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `
+        @keyframes mcqCardEnter {
+          0% {
+            opacity: 0;
+            transform: translateY(16px);
+          }
+          100% {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+        .animate-mcq-card {
+          animation: mcqCardEnter 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+        }
+      `,
+        }}
+      />
     </div>
   );
 }

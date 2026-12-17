@@ -177,7 +177,11 @@ export default function StateLink({
         </Link>
       );
     }
-    return <span className="text-slate-700 font-medium">{info.text}</span>;
+    return (
+      <span className="text-slate-700 font-medium" title={info.text}>
+        {info.text}
+      </span>
+    );
   }
 
   return (

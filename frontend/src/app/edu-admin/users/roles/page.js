@@ -274,11 +274,10 @@ export default function RolesAndPermissionsPage() {
           <button
             onClick={handleSave}
             disabled={isSaving}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-white text-xs font-semibold rounded-lg shadow-sm transition-all cursor-pointer ${
-              savedSuccess
-                ? 'bg-emerald-600 hover:bg-emerald-700'
-                : 'bg-[#2271b1] hover:bg-[#135e96]'
-            } ${isSaving ? 'opacity-70 cursor-not-allowed' : ''}`}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-white text-xs font-semibold rounded-lg shadow-sm transition-all cursor-pointer ${savedSuccess
+              ? 'bg-emerald-600 hover:bg-emerald-700'
+              : 'bg-[#2271b1] hover:bg-[#135e96]'
+              } ${isSaving ? 'opacity-70 cursor-not-allowed' : ''}`}
           >
             {isSaving ? (
               <Loader2 size={14} className="animate-spin" />
@@ -312,11 +311,10 @@ export default function RolesAndPermissionsPage() {
           <button
             key={r.id}
             onClick={() => setActiveRole(r.id)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-2 border cursor-pointer ${
-              activeRole === r.id
-                ? 'bg-[#2271b1] text-white border-[#2271b1] shadow-sm scale-[1.01]'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-2 border cursor-pointer ${activeRole === r.id
+              ? 'bg-[#2271b1] text-white border-[#2271b1] shadow-sm scale-[1.01]'
+              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
           >
             <ShieldCheck
               size={14}
@@ -379,19 +377,17 @@ export default function RolesAndPermissionsPage() {
                     <div
                       key={perm.key}
                       onClick={() => !isSuper && togglePermission(perm.key)}
-                      className={`p-3 rounded-lg border transition-all flex items-center justify-between gap-3 ${
-                        isSuper
-                          ? 'bg-purple-50/40 border-purple-200 cursor-not-allowed'
-                          : isChecked
+                      className={`p-3 rounded-lg border transition-all flex items-center justify-between gap-3 ${isSuper
+                        ? 'bg-purple-50/40 border-purple-200 cursor-not-allowed'
+                        : isChecked
                           ? 'bg-blue-50/60 border-blue-200 hover:bg-blue-50 cursor-pointer'
                           : 'bg-slate-50/50 border-slate-200 hover:bg-slate-100 cursor-pointer'
-                      }`}
+                        }`}
                     >
                       <div className="min-w-0">
                         <p
-                          className={`text-xs font-semibold ${
-                            isChecked ? 'text-slate-800' : 'text-slate-500'
-                          }`}
+                          className={`text-xs font-semibold ${isChecked ? 'text-slate-800' : 'text-slate-500'
+                            }`}
                         >
                           {perm.label}
                         </p>
@@ -399,11 +395,10 @@ export default function RolesAndPermissionsPage() {
                       </div>
 
                       <div
-                        className={`w-6 h-6 rounded-md flex items-center justify-center transition-all ${
-                          isChecked
-                            ? 'bg-[#2271b1] text-white shadow-sm'
-                            : 'bg-slate-200 text-transparent'
-                        }`}
+                        className={`w-6 h-6 rounded-md flex items-center justify-center transition-all ${isChecked
+                          ? 'bg-[#2271b1] text-white shadow-sm'
+                          : 'bg-slate-200 text-transparent'
+                          }`}
                       >
                         <Check size={14} />
                       </div>

@@ -53,11 +53,16 @@ export default function TestbookSeriesCard({
   item = {},
   type = 'series', // 'directory' (links to /mock-tests/[slug]) or 'series' (links to /mock-test/[slug])
   className = '',
+  ctaLabel = '',
+  openInNewTab = false,
+  compact = false,
+  forceVertical = false,
 }) {
   const isDirectory = type === 'directory';
   const targetHref = isDirectory
     ? `/mock-tests/${item.slug}`
     : `/mock-test/${item.slug}`;
+  const linkProps = openInNewTab ? { target: '_blank', rel: 'noopener noreferrer' } : {};
 
   const title = item.name || item.title || 'Mock Test Series';
   const bannerImage = item.banner_image || item.image ? getImageUrl(item.banner_image || item.image) : null;
@@ -79,14 +84,23 @@ export default function TestbookSeriesCard({
 
   return (
     <div
-      className={`bg-white rounded-lg sm:rounded-xl border border-slate-200/90 hover:border-sky-400 hover:shadow-md transition-all duration-300 flex flex-row sm:flex-col justify-between overflow-hidden group relative w-full max-w-full min-w-0 shadow-2xs ${className}`}
+      className={`bg-white rounded-lg sm:rounded-xl border border-slate-200/90 hover:border-sky-400 hover:shadow-md transition-all duration-300 flex ${
+        forceVertical ? 'flex-col' : 'flex-row sm:flex-col'
+      } justify-between overflow-hidden group relative w-full max-w-full min-w-0 shadow-2xs ${className}`}
     >
       {/* ========================================================================= */}
       {/* 1. BANNER THUMBNAIL (Sleek landscape on mobile, 2.1:1 on desktop) */}
       {/* ========================================================================= */}
       <Link
         href={targetHref}
-        className="block relative w-24 min-[360px]:w-28 min-[420px]:w-32 sm:w-full shrink-0 aspect-[16/11] sm:aspect-[2.1/1] overflow-hidden bg-slate-100 self-stretch sm:self-auto"
+        {...linkProps}
+        className={`block relative ${
+          forceVertical
+            ? `w-full shrink-0 ${compact ? 'aspect-[2/1]' : 'aspect-[2.1/1]'} self-auto`
+            : `w-24 min-[360px]:w-28 min-[420px]:w-32 sm:w-full shrink-0 aspect-[16/11] ${
+                compact ? 'sm:aspect-[2/1]' : 'sm:aspect-[2.1/1]'
+              } self-stretch sm:self-auto`
+        } overflow-hidden bg-slate-100`}
       >
         {bannerImage ? (
           <img
@@ -105,9 +119,8 @@ export default function TestbookSeriesCard({
 
         {/* Elegant Gradient Fallback with exam watermarking */}
         <div
-          className={`w-full h-full max-w-full bg-gradient-to-r ${getFallbackBanner(title)} p-1.5 min-[360px]:p-2 sm:p-3 text-white flex flex-col justify-between ${
-            bannerImage ? 'hidden' : 'flex'
-          }`}
+          className={`w-full h-full max-w-full bg-gradient-to-r ${getFallbackBanner(title)} p-1.5 min-[360px]:p-2 sm:p-3 text-white flex flex-col justify-between ${bannerImage ? 'hidden' : 'flex'
+            }`}
         >
           <div className="flex items-center justify-between">
             <span className="text-[8.5px] min-[360px]:text-[9px] sm:text-[10px] font-bold uppercase tracking-wider bg-black/30 backdrop-blur-[2px] px-1.5 py-0.5 rounded-full text-white/90 truncate max-w-[80px] sm:max-w-none">
@@ -129,45 +142,75 @@ export default function TestbookSeriesCard({
       {/* ========================================================================= */}
       {/* 2. CARD BODY & DETAILS */}
       {/* ========================================================================= */}
-      <div className="flex-1 min-w-0 p-1.5 min-[360px]:p-2 sm:p-3.5 sm:pb-2 flex flex-col justify-between">
+      <div
+        className={`flex-1 min-w-0 ${
+          forceVertical
+            ? compact
+              ? 'px-2.5 py-2'
+              : 'p-3 pb-2'
+            : `p-1.5 min-[360px]:p-2 ${compact ? 'sm:px-2.5 sm:py-2' : 'sm:p-3.5 sm:pb-2'}`
+        } flex flex-col justify-between`}
+      >
         <div className="min-w-0">
-          {/* DESKTOP HEADER: Emblem & Candidate Badge (hidden on mobile, visible on desktop) */}
-          <div className="hidden sm:flex items-center justify-between gap-2 mb-2 min-w-0">
-            {/* Circular Emblem / Logo */}
-            <div className="w-8 h-8 sm:w-8.5 sm:h-8.5 rounded-full border border-slate-200 bg-white p-0.5 shadow-2xs flex items-center justify-center shrink-0 overflow-hidden">
-              {emblemImage ? (
-                <img
-                  src={emblemImage}
-                  alt={title}
-                  className="w-full h-full object-contain rounded-full"
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none';
-                    if (e.currentTarget.nextSibling) {
-                      e.currentTarget.nextSibling.style.display = 'flex';
-                    }
-                  }}
-                />
-              ) : null}
+          {/* DESKTOP HEADER: Emblem (+ Inline Title when compact) & Candidate Badge */}
+          <div
+            className={`${
+              forceVertical ? 'flex' : 'hidden sm:flex'
+            } items-center justify-between gap-1.5 ${compact ? 'mb-1.5' : 'mb-2'} min-w-0`}
+          >
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              {/* Circular Emblem / Logo */}
               <div
-                className={`w-full h-full rounded-full bg-blue-50 text-blue-600 font-extrabold text-[11px] flex items-center justify-center ${
-                  emblemImage ? 'hidden' : 'flex'
-                }`}
+                className={`${
+                  compact ? 'w-6 h-6' : 'w-8 h-8 sm:w-8.5 sm:h-8.5'
+                } rounded-full border border-slate-200 bg-white p-0.5 shadow-2xs flex items-center justify-center shrink-0 overflow-hidden`}
               >
-                {getFallbackEmblemText(title)}
+                {emblemImage ? (
+                  <img
+                    src={emblemImage}
+                    alt={title}
+                    className="w-full h-full object-contain rounded-full"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                      if (e.currentTarget.nextSibling) {
+                        e.currentTarget.nextSibling.style.display = 'flex';
+                      }
+                    }}
+                  />
+                ) : null}
+                <div
+                  className={`w-full h-full rounded-full bg-blue-50 text-blue-600 font-extrabold ${
+                    compact ? 'text-[9px]' : 'text-[11px]'
+                  } flex items-center justify-center ${emblemImage ? 'hidden' : 'flex'}`}
+                >
+                  {getFallbackEmblemText(title)}
+                </div>
               </div>
+
+              {compact && (
+                <Link href={targetHref} {...linkProps} className="min-w-0 flex-1 group-hover:text-sky-600 transition-colors">
+                  <h3 className="text-[13px] font-bold text-slate-900 leading-tight truncate">
+                    {title}
+                  </h3>
+                </Link>
+              )}
             </div>
 
             {/* Candidate / Users Count Badge */}
             {usersBadge ? (
-              <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50/90 border border-amber-200 text-amber-800 text-[10px] sm:text-[11px] font-bold shadow-2xs shrink-0 max-w-[65%] truncate">
-                <span className="text-amber-500 text-xs">⚡</span>
+              <div
+                className={`flex items-center gap-1 ${
+                  compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[10px] sm:text-[11px]'
+                } rounded-full bg-amber-50/90 border border-amber-200 text-amber-800 font-bold shadow-2xs shrink-0 max-w-[55%] truncate`}
+              >
+                <span className="text-amber-500 text-[11px]">⚡</span>
                 <span className="truncate">{usersBadge}</span>
               </div>
             ) : null}
           </div>
 
           {/* MOBILE HEADER: Emblem + Title + Users Badge in 1 compact row */}
-          <div className="sm:hidden flex items-center gap-1.5 mb-1 min-w-0">
+          <div className={`${forceVertical ? 'hidden' : 'sm:hidden'} flex items-center gap-1.5 mb-1 min-w-0`}>
             <div className="w-5 h-5 rounded-full border border-slate-200 bg-white p-0.5 shadow-2xs flex items-center justify-center shrink-0 overflow-hidden">
               {emblemImage ? (
                 <img
@@ -183,15 +226,14 @@ export default function TestbookSeriesCard({
                 />
               ) : null}
               <div
-                className={`w-full h-full rounded-full bg-blue-50 text-blue-600 font-extrabold text-[8px] flex items-center justify-center ${
-                  emblemImage ? 'hidden' : 'flex'
-                }`}
+                className={`w-full h-full rounded-full bg-blue-50 text-blue-600 font-extrabold text-[8px] flex items-center justify-center ${emblemImage ? 'hidden' : 'flex'
+                  }`}
               >
                 {getFallbackEmblemText(title)}
               </div>
             </div>
 
-            <Link href={targetHref} className="block min-w-0 flex-1 truncate group-hover:text-sky-600 transition-colors">
+            <Link href={targetHref} {...linkProps} className="block min-w-0 flex-1 truncate group-hover:text-sky-600 transition-colors">
               <h3 className="text-xs font-bold text-slate-900 leading-tight truncate">
                 {title}
               </h3>
@@ -204,31 +246,57 @@ export default function TestbookSeriesCard({
             ) : null}
           </div>
 
-          {/* DESKTOP TITLE */}
-          <Link href={targetHref} className="hidden sm:block group-hover:text-sky-600 transition-colors min-w-0">
-            <h3 className="text-xs sm:text-[13.5px] font-bold text-slate-900 leading-snug line-clamp-1 min-h-[1.25rem] break-words">
-              {title}
-            </h3>
-          </Link>
+          {/* DESKTOP TITLE (regular cards) */}
+          {!compact && (
+            <Link
+              href={targetHref}
+              {...linkProps}
+              className={`${forceVertical ? 'block' : 'hidden sm:block'} group-hover:text-sky-600 transition-colors min-w-0`}
+            >
+              <h3 className="text-xs sm:text-[13.5px] font-bold text-slate-900 leading-snug line-clamp-1 min-h-[1.15rem] break-words">
+                {title}
+              </h3>
+            </Link>
+          )}
 
           {/* Tests Stats Line */}
-          <div className="flex items-center gap-1.5 text-[10.5px] sm:text-xs text-slate-600 font-medium sm:mt-1 min-w-0 truncate">
-            <span className="truncate">{totalTests > 0 ? `${totalTests} Total Tests` : 'Curated Test Series'}</span>
+          <div
+            className={`flex items-center gap-1.5 ${
+              forceVertical ? 'text-[11px] mt-0.5' : `text-[10.5px] ${compact ? 'sm:text-[11px] sm:mt-0.5' : 'sm:text-xs sm:mt-1'}`
+            } text-slate-600 font-medium min-w-0 truncate`}
+          >
+            <span className="truncate">
+              {compact
+                ? totalTests > 0
+                  ? `${totalTests} Tests`
+                  : 'Mock Series'
+                : totalTests > 0
+                  ? `${totalTests} Total Tests`
+                  : 'Curated Test Series'}
+            </span>
             <span className="text-slate-300">|</span>
             <span className="text-emerald-600 font-bold shrink-0">
-              {freeTests > 0 ? `${freeTests} Free Tests` : 'Free Tests'}
+              {compact
+                ? freeTests > 0
+                  ? `${freeTests} Free`
+                  : 'Free'
+                : freeTests > 0
+                  ? `${freeTests} Free Tests`
+                  : 'Free Tests'}
             </span>
           </div>
 
-          {/* Languages Row (Desktop) */}
-          <div className="hidden sm:flex items-center gap-1.5 text-[10px] sm:text-[11px] text-slate-500 font-medium pt-1.5 mt-1.5 border-t border-slate-100 min-w-0">
-            <Globe size={11} className="text-slate-400 shrink-0" />
-            <span className="truncate">{languagesDisplay}</span>
-          </div>
+          {/* Languages Row (Desktop, hidden in compact mode for sleek shorter card) */}
+          {!compact && (
+            <div className="hidden sm:flex items-center gap-1.5 text-[10px] sm:text-[11px] text-slate-500 font-medium pt-1.5 mt-1.5 border-t border-slate-100 min-w-0">
+              <Globe size={11} className="text-slate-400 shrink-0" />
+              <span className="truncate">{languagesDisplay}</span>
+            </div>
+          )}
         </div>
 
         {/* MOBILE ACTION ROW (Inline sleek CTA button & languages) */}
-        <div className="sm:hidden flex items-center justify-between gap-1.5 pt-1.5 mt-1 border-t border-slate-100/90">
+        <div className={`${forceVertical ? 'hidden' : 'sm:hidden'} flex items-center justify-between gap-1.5 pt-1.5 mt-1 border-t border-slate-100/90`}>
           <span className="text-[9.5px] text-slate-500 truncate flex items-center gap-1">
             <Globe size={9} className="text-slate-400 shrink-0" />
             <span className="truncate">{languagesDisplay}</span>
@@ -236,33 +304,44 @@ export default function TestbookSeriesCard({
 
           <Link
             href={targetHref}
+            {...linkProps}
             className="bg-[#00c5d2] hover:bg-[#00b0bd] text-white text-[10.5px] font-bold py-1 px-2.5 rounded-md shadow-2xs transition flex items-center gap-1 shrink-0 cursor-pointer"
           >
-            <span>{isDirectory ? 'Explore' : 'View Series'}</span>
+            <span>{ctaLabel || (isDirectory ? 'Explore' : 'View Series')}</span>
             <ArrowRight size={10} />
           </Link>
         </div>
       </div>
 
       {/* ========================================================================= */}
-      {/* 3. DESKTOP CARD FOOTER (Hidden on mobile, 100% untouched on desktop) */}
+      {/* 3. DESKTOP CARD FOOTER (Hidden on horizontal mobile unless forceVertical) */}
       {/* ========================================================================= */}
-      <div className="hidden sm:flex p-2.5 sm:p-3 pt-2 border-t border-slate-100 bg-white items-center gap-2 w-full max-w-full min-w-0">
+      <div
+        className={`${forceVertical ? 'flex' : 'hidden sm:flex'} ${
+          compact ? 'px-2.5 py-2 gap-1.5' : 'p-2.5 sm:p-3 pt-2 gap-2'
+        } border-t border-slate-100 bg-white items-center w-full max-w-full min-w-0`}
+      >
         <Link
           href={targetHref}
-          className="flex-1 min-w-0 bg-[#00c5d2] hover:bg-[#00b0bd] text-white text-xs font-bold py-1.5 sm:py-2 px-3 rounded-lg shadow-2xs hover:shadow-sm transition-all duration-200 flex items-center justify-center gap-1.5 text-center cursor-pointer truncate"
+          {...linkProps}
+          className={`flex-1 min-w-0 bg-[#00c5d2] hover:bg-[#00b0bd] text-white ${
+            compact ? 'text-[11px] py-1.5 px-2.5' : 'text-xs py-1.5 sm:py-2 px-3'
+          } font-bold rounded-lg shadow-2xs hover:shadow-sm transition-all duration-200 flex items-center justify-center gap-1.5 text-center cursor-pointer truncate`}
         >
-          <span className="truncate">{isDirectory ? 'Explore Directory' : 'View Test Series'}</span>
-          <ArrowRight size={13} className="shrink-0 group-hover:translate-x-0.5 transition-transform" />
+          <span className="truncate">{ctaLabel || (isDirectory ? 'Explore Directory' : 'View Test Series')}</span>
+          <ArrowRight size={12} className="shrink-0 group-hover:translate-x-0.5 transition-transform" />
         </Link>
 
         {/* Secondary Action (+) */}
         <Link
           href={targetHref}
+          {...linkProps}
           title={isDirectory ? 'Browse All' : 'Add to favorites'}
-          className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg border border-sky-300 text-sky-600 hover:bg-sky-50 flex items-center justify-center transition-colors shrink-0 shadow-2xs cursor-pointer"
+          className={`${
+            compact ? 'w-7 h-7' : 'w-7 h-7 sm:w-8 sm:h-8'
+          } rounded-lg border border-sky-300 text-sky-600 hover:bg-sky-50 flex items-center justify-center transition-colors shrink-0 shadow-2xs cursor-pointer`}
         >
-          <Plus size={14} />
+          <Plus size={13} />
         </Link>
       </div>
     </div>

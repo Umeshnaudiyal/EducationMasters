@@ -37,7 +37,7 @@ export default function DbExplorerPage() {
     if (tab === 'blogs' && blogs.length === 0) {
       setDataLoading(true);
       try {
-        const res = await fetch(`${API_BASE}/blogs?limit=12`);
+        const res = await fetch(`${API_BASE}/blogs?status=publish&limit=12`);
         const data = await res.json();
         setBlogs(data.data || []);
       } catch (err) { console.error(err); }
@@ -45,7 +45,7 @@ export default function DbExplorerPage() {
     } else if (tab === 'jobs' && jobs.length === 0) {
       setDataLoading(true);
       try {
-        const res = await fetch(`${API_BASE}/jobs?limit=12`);
+        const res = await fetch(`${API_BASE}/jobs?status=publish&limit=12`);
         const data = await res.json();
         setJobs(data.data || []);
       } catch (err) { console.error(err); }
@@ -53,7 +53,7 @@ export default function DbExplorerPage() {
     } else if (tab === 'institutes' && institutes.length === 0) {
       setDataLoading(true);
       try {
-        const res = await fetch(`${API_BASE}/institutes?limit=12`);
+        const res = await fetch(`${API_BASE}/institutes?status=publish&limit=12`);
         const data = await res.json();
         setInstitutes(data.data || []);
       } catch (err) { console.error(err); }

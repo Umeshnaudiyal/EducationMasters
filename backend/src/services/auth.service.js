@@ -129,7 +129,7 @@ class AuthService {
     };
   }
 
-  async registerUser({ name, email, password }) {
+  async registerUser({ name, email, password, registration_path }) {
     const settings = await Setting.getGlobal();
     const authConfig = settings.authSettings || {};
 
@@ -137,7 +137,7 @@ class AuthService {
       throw new ApiError(
         403,
         authConfig.registrationClosedMessage ||
-          'New user registration is currently closed. If you already have an account, please sign in.'
+        'New user registration is currently closed. If you already have an account, please sign in.'
       );
     }
 
@@ -158,6 +158,7 @@ class AuthService {
       role: 'user',
       active: 0,
       is_phone_verified: false,
+      registration_path: registration_path || '/',
     });
 
     return {
@@ -173,7 +174,7 @@ class AuthService {
     };
   }
 
-  async registerWithOtp({ name, email, phone, password }, clientMeta = {}) {
+  async registerWithOtp({ name, email, phone, password, registration_path }, clientMeta = {}) {
     const settings = await Setting.getGlobal();
     const authConfig = settings.authSettings || {};
 
@@ -182,7 +183,7 @@ class AuthService {
       throw new ApiError(
         403,
         authConfig.registrationClosedMessage ||
-          'New user registration is currently closed. If you already have an account, please sign in.'
+        'New user registration is currently closed. If you already have an account, please sign in.'
       );
     }
 
@@ -223,6 +224,7 @@ class AuthService {
         user.is_phone_verified = Boolean(cleanPhone);
         user.otp = null;
         user.otp_expires_at = null;
+        if (registration_path) user.registration_path = registration_path;
         await user.save();
       } else {
         user = await User.create({
@@ -234,6 +236,7 @@ class AuthService {
           active: 1,
           is_phone_verified: Boolean(cleanPhone),
           auth_provider: 'local',
+          registration_path: registration_path || '/',
         });
       }
 
@@ -259,6 +262,7 @@ class AuthService {
       user.otp_expires_at = otpExpires;
       user.active = 0;
       user.is_phone_verified = false;
+      if (registration_path) user.registration_path = registration_path;
       await user.save();
     } else {
       user = await User.create({
@@ -272,6 +276,7 @@ class AuthService {
         auth_provider: 'local',
         otp,
         otp_expires_at: otpExpires,
+        registration_path: registration_path || '/',
       });
     }
 
@@ -297,7 +302,7 @@ class AuthService {
     };
   }
 
-  async googleAuth({ email, name, google_id, image }, clientMeta = {}) {
+  async googleAuth({ email, name, google_id, image, registration_path }, clientMeta = {}) {
     const settings = await Setting.getGlobal();
     const authConfig = settings.authSettings || {};
 
@@ -320,7 +325,7 @@ class AuthService {
         throw new ApiError(
           403,
           authConfig.registrationClosedMessage ||
-            'New user registration is currently closed. If you already have an account, please sign in.'
+          'New user registration is currently closed. If you already have an account, please sign in.'
         );
       }
 
@@ -339,6 +344,7 @@ class AuthService {
           active: 1,
           is_phone_verified: false,
           auth_provider: 'google',
+          registration_path: registration_path || '/',
         });
 
         const sessionResult = await this._establishUserSession(user, clientMeta);
@@ -359,6 +365,7 @@ class AuthService {
         active: 0,
         is_phone_verified: false,
         auth_provider: 'google',
+        registration_path: registration_path || '/',
       });
 
       return {
@@ -375,8 +382,18 @@ class AuthService {
     // 2. EXISTING / OLD USER IN DATABASE
     if (google_id && !user.google_id) user.google_id = google_id;
     if (image && !user.image) user.image = image;
-    if (name && !user.name) user.name = name;
     if (user.auth_provider === 'local' && google_id) user.auth_provider = 'google';
+
+    // Normalize legacy numeric/string gender to valid enum
+    if (user.gender === 1 || user.gender === '1' || String(user.gender).toLowerCase() === 'male') {
+      user.gender = 'Male';
+    } else if (user.gender === 2 || user.gender === '2' || String(user.gender).toLowerCase() === 'female') {
+      user.gender = 'Female';
+    } else if (user.gender === 0 || user.gender === '0' || String(user.gender).toLowerCase() === 'other') {
+      user.gender = 'Other';
+    } else if (!user.gender || user.gender === 'null' || user.gender === 'undefined') {
+      user.gender = 'Male';
+    }
 
     const isOldMigratedUser = Boolean(
       user.sql_id != null ||
@@ -588,8 +605,8 @@ class AuthService {
             const prevExpiresIso = previousActiveLog.expires_at ? new Date(previousActiveLog.expires_at).toISOString() : '';
             const prevLogout =
               previousActiveLog.expires_at &&
-              !prevExpiresIso.endsWith('T00:00:00.000Z') &&
-              !prevExpiresIso.endsWith('T23:59:59.999Z')
+                !prevExpiresIso.endsWith('T00:00:00.000Z') &&
+                !prevExpiresIso.endsWith('T23:59:59.999Z')
                 ? previousActiveLog.expires_at
                 : istMidnightForPrev;
             const prevDurationSec = Math.max(0, Math.floor((new Date(prevLogout).getTime() - new Date(prevLogin).getTime()) / 1000));
@@ -615,6 +632,17 @@ class AuthService {
     }
 
     user.session_expires_at = midnight;
+
+    if (user.gender === 1 || user.gender === '1' || String(user.gender).toLowerCase() === 'male') {
+      user.gender = 'Male';
+    } else if (user.gender === 2 || user.gender === '2' || String(user.gender).toLowerCase() === 'female') {
+      user.gender = 'Female';
+    } else if (user.gender === 0 || user.gender === '0' || String(user.gender).toLowerCase() === 'other') {
+      user.gender = 'Other';
+    } else if (!user.gender || user.gender === 'null' || user.gender === 'undefined') {
+      user.gender = 'Male';
+    }
+
     await user.save();
 
     const token = user.generateAuthToken(secondsUntilMidnight);
@@ -878,15 +906,27 @@ class AuthService {
     const isTodaySession = Boolean(sessionDate && sessionDate === today);
     const istMidnightForSession = sessionDate ? getMidnightDateForDateString(sessionDate) : getMidnightDate(now);
     const userExpiresIso = user.session_expires_at ? new Date(user.session_expires_at).toISOString() : '';
-    const sessionExpiresAt =
+    let sessionExpiresAt =
       user.session_expires_at && !userExpiresIso.endsWith('T00:00:00.000Z')
         ? new Date(user.session_expires_at)
         : istMidnightForSession;
 
-    const isExpired = !isTodaySession || now.getTime() >= sessionExpiresAt.getTime();
+    const userLoginTime = user.login_time ? new Date(user.login_time).getTime() : 0;
+    const isRecentlyLoggedIn = userLoginTime > 0 && (now.getTime() - userLoginTime) < (2 * 60 * 60 * 1000);
+
+    let isExpired = (!isTodaySession || now.getTime() >= sessionExpiresAt.getTime());
+    if (isRecentlyLoggedIn) {
+      isExpired = false;
+      if (sessionDate !== today || now.getTime() >= sessionExpiresAt.getTime()) {
+        user.last_session_date = today;
+        user.session_expires_at = getMidnightDate(now);
+        sessionExpiresAt = user.session_expires_at;
+        user.save().catch(() => { });
+      }
+    }
+
     const secondsRemaining = isExpired ? 0 : Math.max(0, Math.floor((sessionExpiresAt.getTime() - now.getTime()) / 1000));
 
-    // If session from previous day is found to be active in UserLog, auto-complete it as system_logout
     if (isExpired && sessionDate && sessionDate !== today) {
       try {
         const prevLog = await UserLog.findOne({
@@ -1111,10 +1151,10 @@ class AuthService {
               ip_address: 'Active Session',
               device: 'Desktop',
               status: 'active',
-            }).catch(() => {});
+            }).catch(() => { });
           } else if (existingTodayLog.status !== 'active') {
             existingTodayLog.status = 'active';
-            existingTodayLog.save().catch(() => {});
+            existingTodayLog.save().catch(() => { });
           }
         }
 

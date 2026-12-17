@@ -114,7 +114,7 @@ function SearchResultsContent() {
     const parts = String(text).split(new RegExp(`(${cleanMatch})`, 'gi'));
     return parts.map((part, i) =>
       part.toLowerCase() === matchStr.toLowerCase() ? (
-        <span key={i} className="font-extrabold text-slate-900 bg-amber-100 px-0.5 rounded">
+        <span key={i} className="font-bold text-slate-900 bg-amber-100 px-0.5 rounded">
           {part}
         </span>
       ) : (
@@ -238,7 +238,7 @@ function SearchResultsContent() {
                     <div className="flex items-center space-x-2 text-xs text-slate-500 min-w-0">
                       {activeTab === 'all' && (
                         <span
-                          className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded text-white shadow-2xs whitespace-nowrap shrink-0 inline-flex items-center justify-center tracking-wide leading-none"
+                          className="text-[10px] font-bold uppercase px-2.5 py-0.5 rounded text-white shadow-2xs whitespace-nowrap shrink-0 inline-flex items-center justify-center tracking-wide leading-none"
                           style={{ backgroundColor: item.badgeColor || '#2563eb', whiteSpace: 'nowrap', minWidth: 'max-content' }}
                         >
                           {item.badge || item.typeLabel}
@@ -350,7 +350,7 @@ function SearchResultsContent() {
                   >
                     <div className="flex items-center space-x-2 min-w-0">
                       <span
-                        className="text-[9px] font-extrabold uppercase px-2 py-0.5 rounded text-white shadow-2xs whitespace-nowrap shrink-0 inline-flex items-center justify-center leading-none"
+                        className="text-[9px] font-bold uppercase px-2 py-0.5 rounded text-white shadow-2xs whitespace-nowrap shrink-0 inline-flex items-center justify-center leading-none"
                         style={{ backgroundColor: item.badgeColor, whiteSpace: 'nowrap', minWidth: 'max-content' }}
                       >
                         {item.type}

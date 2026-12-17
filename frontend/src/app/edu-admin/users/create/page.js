@@ -291,11 +291,10 @@ export default function AddNewUserPage() {
 
   const getInputClass = (fieldName) => {
     const hasError = Boolean(errors[fieldName] || (fieldName === 'nicename' && errors['username']));
-    return `w-full px-3 py-2 bg-white border rounded text-xs text-slate-800 transition-all ${
-      hasError
-        ? 'border-red-500 ring-2 ring-red-400/30 bg-red-50/20 focus:border-red-600 focus:ring-2 focus:ring-red-400 focus:outline-none'
-        : 'border-slate-300 focus:outline-none focus:border-[#2271b1] focus:ring-1 focus:ring-[#2271b1]'
-    }`;
+    return `w-full px-3 py-2 bg-white border rounded text-xs text-slate-800 transition-all ${hasError
+      ? 'border-red-500 ring-2 ring-red-400/30 bg-red-50/20 focus:border-red-600 focus:ring-2 focus:ring-red-400 focus:outline-none'
+      : 'border-slate-300 focus:outline-none focus:border-[#2271b1] focus:ring-1 focus:ring-[#2271b1]'
+      }`;
   };
 
   const ErrorText = ({ fieldName }) => {

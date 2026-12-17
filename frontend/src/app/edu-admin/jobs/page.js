@@ -23,7 +23,7 @@ import { toast } from '@/context/ToastContext';
 import { BACKEND_URL } from '@/utils/api';
 
 export default function JobsAdminPage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const isAuthor = session?.user?.role === 'author' || session?.user?.role === 'writer';
   const authorId = session?.user?.id;
 
@@ -33,7 +33,13 @@ export default function JobsAdminPage() {
   const [pages, setPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [statusTab, setStatusTab] = useState('all');
+  const [statusTab, setStatusTab] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('status') || 'all';
+    }
+    return 'all';
+  });
   const [selectedCategory, setSelectedCategory] = useState('');
   const [bulkAction, setBulkAction] = useState('');
   const [selectedIds, setSelectedIds] = useState([]);
@@ -46,11 +52,11 @@ export default function JobsAdminPage() {
     isLoading: false,
   });
   const [statusCounts, setStatusCounts] = useState({
-    all: 2905,
-    draft: 138,
-    published: 2669,
-    pending: 93,
-    trash: 105,
+    all: 0,
+    draft: 0,
+    published: 0,
+    pending: 0,
+    trash: 0,
   });
 
   const showToast = (message, type = 'success') => {
@@ -131,8 +137,10 @@ export default function JobsAdminPage() {
   };
 
   useEffect(() => {
+    if (sessionStatus === 'loading') return;
     fetchJobs();
-  }, [page, statusTab, isAuthor, authorId]);
+    fetchStatusCounts();
+  }, [page, statusTab, isAuthor, authorId, session, sessionStatus]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -276,20 +284,21 @@ export default function JobsAdminPage() {
   };
 
   const tabs = [
-    { key: 'all', label: 'All', count: statusCounts.all || 2905 },
-    { key: 'draft', label: 'Drafts', count: statusCounts.draft || 138 },
-    { key: 'published', label: 'Published', count: statusCounts.published || 2669 },
-    { key: 'pending', label: 'Pending', count: statusCounts.pending || 93 },
-    { key: 'trash', label: 'Trashed', count: statusCounts.trash || 105 },
+    { key: 'all', label: 'All', count: statusCounts.all ?? total },
+    { key: 'draft', label: 'Drafts', count: statusCounts.draft ?? 0 },
+    { key: 'published', label: 'Published', count: statusCounts.published ?? 0 },
+    { key: 'pending', label: 'Pending', count: statusCounts.pending ?? 0 },
+    { key: 'trash', label: 'Trashed', count: statusCounts.trash ?? 0 },
   ];
 
   const formatDate = (dateStr) => {
-    if (!dateStr) return '17 Sep, 2026';
+    if (!dateStr) return '-';
     try {
       const d = new Date(dateStr);
+      if (isNaN(d.getTime())) return '-';
       return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
     } catch {
-      return '17 Sep, 2026';
+      return '-';
     }
   };
 
@@ -316,6 +325,13 @@ export default function JobsAdminPage() {
                 onClick={() => {
                   setStatusTab(tab.key);
                   setPage(1);
+                  if (typeof window !== 'undefined') {
+                    const newUrl =
+                      tab.key === 'all'
+                        ? '/edu-admin/jobs'
+                        : `/edu-admin/jobs?status=${tab.key}`;
+                    window.history.pushState(null, '', newUrl);
+                  }
                 }}
                 className={`hover:text-[#2271b1] transition-colors flex items-center gap-1 ${
                   statusTab === tab.key ? 'text-[#2271b1] font-semibold' : 'text-slate-600'
@@ -637,7 +653,7 @@ export default function JobsAdminPage() {
                                 ? 'trash'
                                 : 'draft'
                             }
-                            disabled={updatingId === j._id}
+                            disabled={updatingId === j._id || isAuthor}
                             onChange={(e) =>
                               handleStatusChange(j._id, e.target.value, j.title)
                             }
@@ -649,12 +665,16 @@ export default function JobsAdminPage() {
                                 : j.status === 'trash'
                                 ? 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100/80 focus:ring-1 focus:ring-rose-400'
                                 : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200/80 focus:ring-1 focus:ring-slate-400'
-                            } ${updatingId === j._id ? 'opacity-50 pointer-events-none' : ''}`}
+                            } ${updatingId === j._id ? 'opacity-50 pointer-events-none' : ''} ${
+                              isAuthor ? 'cursor-default' : ''
+                            }`}
                           >
-                            {!isAuthor && <option value="publish">Published</option>}
+                            <option value="publish" disabled={isAuthor}>
+                              Published
+                            </option>
                             <option value="pending">Pending</option>
                             <option value="draft">Draft</option>
-                            <option value="trash">Trash</option>
+                            {!isAuthor && <option value="trash">Trash</option>}
                           </select>
                           {updatingId === j._id ? (
                             <span className="absolute right-1.5 w-3 h-3 border-2 border-slate-400 border-t-blue-600 rounded-full animate-spin pointer-events-none" />

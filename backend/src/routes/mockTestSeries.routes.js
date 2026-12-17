@@ -7,13 +7,13 @@ import {
   deleteMockTestSeries,
   bulkActionMockTestSeries,
 } from '../controllers/mockTestSeries.controller.js';
-import { verifyJWT } from '../middlewares/auth.middleware.js';
+import { verifyJWT, optionalAuth } from '../middlewares/auth.middleware.js';
 
 const router = express.Router();
 
 // Public routes
-router.get('/', getMockTestSeriesList);
-router.get('/:identifier', getMockTestSeriesBySlugOrId);
+router.get('/', optionalAuth, getMockTestSeriesList);
+router.get('/:identifier', optionalAuth, getMockTestSeriesBySlugOrId);
 
 // Admin / protected routes
 router.post('/bulk-action', verifyJWT, bulkActionMockTestSeries);

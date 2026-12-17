@@ -12,11 +12,23 @@ const api = axios.create({
 api.interceptors.request.use((config) => {
   if (typeof window !== 'undefined') {
     const token = localStorage.getItem('token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+    if (token && typeof token === 'string' && token.split('.').length === 3) {
+      config.headers.Authorization = `Bearer ${token.trim()}`;
     }
   }
   return config;
 });
+
+// Interceptor to auto-clear corrupted/expired tokens on 401
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401 && typeof window !== 'undefined') {
+      localStorage.removeItem('token');
+      localStorage.removeItem('accessToken');
+    }
+    return Promise.reject(error);
+  }
+);
 
 export default api;

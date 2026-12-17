@@ -35,6 +35,15 @@ const mockTestPlanSchema = new mongoose.Schema(
       type: Number,
       default: 365,
     },
+    duration_value: {
+      type: Number,
+      default: 1,
+    },
+    duration_unit: {
+      type: String,
+      enum: ['days', 'months', 'years', 'lifetime'],
+      default: 'years',
+    },
     is_free: {
       type: Boolean,
       default: false,
@@ -46,6 +55,15 @@ const mockTestPlanSchema = new mongoose.Schema(
     badge: {
       type: String,
       default: '', // e.g. "100% FREE", "MOST POPULAR", "BEST VALUE"
+    },
+    color_theme: {
+      type: String,
+      enum: ['emerald', 'amber', 'purple', 'blue', 'rose', 'indigo', 'slate', 'teal'],
+      default: 'blue',
+    },
+    tagline_color: {
+      type: String,
+      default: 'theme',
     },
     features: [
       {

@@ -18,12 +18,14 @@ export default function AdPlaceholder({
   compact = false,
 }) {
   const isCompact = compact || dimensions.includes('728 x 90');
+  const isLeft160x400 =
+    dimensions.includes('160 x 400') || dimensions.includes('160x400');
 
   if (isCompact) {
     return (
       <div
         style={{ minHeight: minHeight !== 'auto' ? minHeight : undefined, ...style }}
-        className={`relative w-full bg-white border border-slate-200/90 rounded-xl overflow-hidden shadow-2xs flex flex-col items-center justify-center py-2 px-3 sm:px-4 select-none text-center transition-all duration-200 hover:border-slate-300 ${className}`}
+        className={`relative w-full bg-white border border-slate-200/90 rounded-sm overflow-hidden shadow-2xs flex flex-col items-center justify-center py-2 px-3 sm:px-4 select-none text-center transition-all duration-200 hover:border-slate-300 ${className}`}
       >
         {/* Background subtle micro-grid pattern */}
         <div
@@ -65,8 +67,12 @@ export default function AdPlaceholder({
 
   return (
     <div
-      style={{ minHeight, ...style }}
-      className={`relative w-full bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-xs flex flex-col items-center justify-center p-4 select-none text-center transition-all duration-200 hover:border-slate-300 ${className}`}
+      style={
+        isLeft160x400
+          ? { width: '160px', height: '400px', minHeight: '400px', ...style }
+          : { minHeight, ...style }
+      }
+      className={`relative ${isLeft160x400 ? 'w-[160px] h-[400px] mx-auto p-3' : 'w-full p-4'} bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-xs flex flex-col items-center justify-center select-none text-center transition-all duration-200 hover:border-slate-300 ${className}`}
     >
       {/* Background subtle micro-grid pattern */}
       <div

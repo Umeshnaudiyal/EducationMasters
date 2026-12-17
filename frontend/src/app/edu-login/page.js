@@ -207,6 +207,7 @@ export default function EduLoginPage() {
                       name: profile.name || profile.email.split('@')[0],
                       google_id: profile.sub,
                       image: profile.picture || '',
+                      registration_path: typeof window !== 'undefined' ? (window.location.pathname + window.location.search) : '/edu-login',
                     }),
                   });
 
@@ -363,6 +364,7 @@ export default function EduLoginPage() {
             email: email.trim().toLowerCase(),
             phone: cleanPhone || '',
             password,
+            registration_path: typeof window !== 'undefined' ? (window.location.pathname + window.location.search) : '/edu-login',
           }),
         });
 
@@ -1239,7 +1241,17 @@ export default function EduLoginPage() {
 
       {/* Footer pinned at bottom with zero overflow */}
       <div className="text-center py-1 text-[10px] text-slate-400 space-y-0.5 z-10 w-full shrink-0">
-        <p>©{currentYear} Education Masters • <span className="font-semibold text-slate-300">DigitArtTech</span></p>
+        <p>
+          ©{currentYear} Education Masters • Design and Developed by{' '}
+          <a
+            href="https://adxventure.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-slate-300 hover:text-white transition-colors"
+          >
+            AdxVenture
+          </a>
+        </p>
       </div>
     </div>
   );

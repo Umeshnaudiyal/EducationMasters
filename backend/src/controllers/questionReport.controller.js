@@ -43,11 +43,11 @@ export const submitQuestionReport = asyncHandler(async (req, res) => {
   try {
     let matchedQ = null;
     if (validQuestionId) {
-      matchedQ = await Question.findById(validQuestionId).select('_id options content ans_info').lean();
+      matchedQ = await Question.findById(validQuestionId).select('_id options content ans_info ans_info_image').lean();
     } else if (question_sql_id) {
-      matchedQ = await Question.findOne({ sql_id: Number(question_sql_id) }).select('_id options content ans_info').lean();
+      matchedQ = await Question.findOne({ sql_id: Number(question_sql_id) }).select('_id options content ans_info ans_info_image').lean();
     } else if (question_text) {
-      matchedQ = await Question.findOne({ content: question_text.trim() }).select('_id options content ans_info').lean();
+      matchedQ = await Question.findOne({ content: question_text.trim() }).select('_id options content ans_info ans_info_image').lean();
     }
     if (matchedQ) {
       validQuestionId = matchedQ._id;
@@ -117,7 +117,7 @@ export const getQuestionReports = asyncHandler(async (req, res) => {
       .sort({ created_at: -1 })
       .skip(skip)
       .limit(limitNum)
-      .populate('question_id', 'content options ans_info correct_answer')
+      .populate('question_id', 'content options ans_info ans_info_image correct_answer')
       .populate('resolved_by', 'name email role')
       .lean(),
     QuestionReport.countDocuments(query),
@@ -305,6 +305,10 @@ export const updateQuestionFromReport = asyncHandler(async (req, res) => {
 
     if (ans_info !== undefined) {
       question.ans_info = String(ans_info).trim();
+    }
+
+    if (req.body.ans_info_image !== undefined || req.body.explanation_image !== undefined) {
+      question.ans_info_image = String(req.body.ans_info_image || req.body.explanation_image || '').trim();
     }
 
     if (Array.isArray(options) && options.length >= 2) {

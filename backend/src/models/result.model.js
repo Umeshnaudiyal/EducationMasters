@@ -33,7 +33,13 @@ const resultSchema = new mongoose.Schema(
     description: { type: String, default: '' }, // Overview / Summary
     inst_down: { type: String, default: '' }, // Download Instructions
     inst_impl: { type: String, default: '' }, // Important Instructions
-    faq_content: { type: String, default: '' }, // FAQ Section
+    faq_content: { type: String, default: '' }, // FAQ Section (legacy HTML)
+    faqs: [
+      {
+        question: { type: String, default: '' },
+        answer: { type: String, default: '' },
+      },
+    ],
 
     // References
     author: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
@@ -64,6 +70,8 @@ const resultSchema = new mongoose.Schema(
       schema: { type: String, default: '' },
     },
     meta_id: { type: Number, default: 0 },
+    created_at: { type: String, index: true },
+    updated_at: { type: String },
   },
   {
     timestamps: true,

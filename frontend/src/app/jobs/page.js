@@ -23,10 +23,20 @@ import {
 import StateLink from '@/components/StateLink';
 import DepartmentLink from '@/components/DepartmentLink';
 import { INDIAN_STATES_DATA } from '@/utils/indianStatesData';
+import SidebarTopSquareAd from '@/components/SidebarTopSquareAd';
+import ListingFeedAd from '@/components/ListingFeedAd';
+import DynamicAdSlot from '@/components/DynamicAdSlot';
+import StateMobileListingCard, {
+  formatMobileListingDate,
+  resolveListingStateName,
+} from '@/components/state/StateMobileListingCard';
+import StateMobileViewToggle from '@/components/state/StateMobileViewToggle';
 import { getImageUrl } from '@/utils/image';
 import { API_BASE } from '@/utils/api';
 
-const LIMIT = 12;
+const BATCH_SIZE = 20;
+const INITIAL_VISIBLE = 12;
+const STEP_VISIBLE = 12;
 
 // Built-in Country Presets
 const DEFAULT_COUNTRIES = [
@@ -65,14 +75,18 @@ function JobsContent() {
   const initialState = searchParams.get('state') || 'all';
   const initialSearch = searchParams.get('search') || '';
 
-  const [jobs, setJobs] = useState([]);
+  const [bufferedJobs, setBufferedJobs] = useState([]);
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE);
+  const [totalJobs, setTotalJobs] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [apiPage, setApiPage] = useState(1);
+  const [hasMoreApi, setHasMoreApi] = useState(true);
+
   const [expiringJobs, setExpiringJobs] = useState([]);
   const [expiringTotal, setExpiringTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [totalJobs, setTotalJobs] = useState(0);
   const [rightTab, setRightTab] = useState('expiring');
+  const [mobileView, setMobileView] = useState('list');
 
   // Filter States
   const [selectedCountry, setSelectedCountry] = useState(initialCountry);
@@ -89,12 +103,17 @@ function JobsContent() {
     const loadTaxonomies = async () => {
       try {
         const [statesRes, countriesRes] = await Promise.all([
-          fetch(`${API_BASE}/states?all=true`).then((r) => r.json()).catch(() => null),
-          fetch(`${API_BASE}/countries?all=true`).then((r) => r.json()).catch(() => null),
+          fetch(`${API_BASE}/states?all=true`, {
+            cache: 'no-store',
+            headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+          }).then((r) => r.json()).catch(() => null),
+          fetch(`${API_BASE}/countries?all=true`, {
+            cache: 'no-store',
+            headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+          }).then((r) => r.json()).catch(() => null),
         ]);
 
         if (statesRes?.success && Array.isArray(statesRes.data) && statesRes.data.length > 0) {
-          // Merge API states with default to ensure rich list
           const apiStates = statesRes.data.map((s) => ({
             name: s.name,
             slug: s.slug || s.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
@@ -119,14 +138,14 @@ function JobsContent() {
     loadTaxonomies();
   }, []);
 
-  // Fetch Jobs function
-  const fetchJobs = useCallback(
+  // Fetch Jobs Batch function
+  const fetchJobsBatch = useCallback(
     async (pageNum, country, state, search) => {
       try {
-        setLoading(true);
         const params = new URLSearchParams({
           page: pageNum.toString(),
-          limit: LIMIT.toString(),
+          limit: BATCH_SIZE.toString(),
+          status: 'publish',
         });
 
         if (country && country !== 'all') {
@@ -139,65 +158,138 @@ function JobsContent() {
           params.append('search', search.trim());
         }
 
-        const res = await fetch(`${API_BASE}/jobs?${params.toString()}`);
-        const data = await res.json();
-        if (data.success && data.data) {
-          setJobs(data.data);
-          setTotalPages(data.pages || 1);
-          setTotalJobs(data.total || 0);
-        } else {
-          setJobs([]);
-          setTotalPages(1);
-          setTotalJobs(0);
-        }
+        const res = await fetch(`${API_BASE}/jobs?${params.toString()}`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+        });
+        return await res.json();
       } catch (err) {
-        console.error('Error fetching jobs:', err);
-        setJobs([]);
-      } finally {
-        setLoading(false);
+        console.error('Error fetching jobs batch:', err);
+        return { success: false, data: [] };
       }
     },
     []
   );
 
-  const fetchExpiringJobs = async () => {
-    try {
-      const res = await fetch(`${API_BASE}/jobs/expiring-soon?limit=6&days=30`);
-      const data = await res.json();
-      if (data.success && data.data) {
-        setExpiringJobs(data.data);
-        setExpiringTotal(data.total ?? data.count ?? data.data.length ?? 0);
-      }
-    } catch (err) {
-      console.error('Error fetching expiring jobs:', err);
-    }
-  };
-
-  // Sync state with URL params on changes
+  // Initial Load: Fetch Page 1 (20 jobs), show 12, then immediately pre-fetch Page 2 in background
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    fetchJobs(page, selectedCountry, selectedState, searchQuery);
+    let isCancelled = false;
+
+    const initJobs = async () => {
+      setLoading(true);
+      setVisibleCount(INITIAL_VISIBLE);
+      setBufferedJobs([]);
+      setApiPage(1);
+      setHasMoreApi(true);
+
+      const data1 = await fetchJobsBatch(1, selectedCountry, selectedState, searchQuery);
+      if (isCancelled) return;
+
+      if (data1?.success && Array.isArray(data1.data)) {
+        const list1 = data1.data;
+        const total = data1.total || data1.count || list1.length;
+        setBufferedJobs(list1);
+        setTotalJobs(total);
+        setLoading(false);
+
+        // Immediate background prefetch of page 2 if more exist
+        if (total > list1.length) {
+          setApiPage(2);
+          fetchJobsBatch(2, selectedCountry, selectedState, searchQuery)
+            .then((data2) => {
+              if (isCancelled) return;
+              if (data2?.success && Array.isArray(data2.data) && data2.data.length > 0) {
+                setBufferedJobs((prev) => {
+                  const existingIds = new Set(prev.map((j) => j._id));
+                  const newItems = data2.data.filter((j) => !existingIds.has(j._id));
+                  return [...prev, ...newItems];
+                });
+                setApiPage(3);
+                setHasMoreApi(data2.data.length === BATCH_SIZE);
+              } else {
+                setHasMoreApi(false);
+              }
+            })
+            .catch(() => { });
+        } else {
+          setHasMoreApi(false);
+        }
+      } else {
+        setBufferedJobs([]);
+        setTotalJobs(0);
+        setLoading(false);
+        setHasMoreApi(false);
+      }
+    };
+
+    const fetchExpiringJobs = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/jobs/expiring-soon?limit=6&days=30`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+        });
+        const data = await res.json();
+        if (!isCancelled && data.success && data.data) {
+          setExpiringJobs(data.data);
+          setExpiringTotal(data.total ?? data.count ?? data.data.length ?? 0);
+        }
+      } catch (err) {
+        console.error('Error fetching expiring jobs:', err);
+      }
+    };
+
+    initJobs();
     fetchExpiringJobs();
 
     // Update browser URL query string without reloading
     const params = new URLSearchParams();
-    if (page > 1) params.set('page', page.toString());
     if (selectedCountry && selectedCountry !== 'india') params.set('country', selectedCountry);
     if (selectedState && selectedState !== 'all') params.set('state', selectedState);
     if (searchQuery && searchQuery.trim()) params.set('search', searchQuery.trim());
 
     const newUrl = params.toString() ? `/jobs?${params.toString()}` : '/jobs';
     window.history.replaceState(null, '', newUrl);
-  }, [page, selectedCountry, selectedState, searchQuery, fetchJobs]);
 
-  // Handler for state change -> Navigates directly to dedicated /state/[slug]/jobs
+    return () => {
+      isCancelled = true;
+    };
+  }, [selectedCountry, selectedState, searchQuery, fetchJobsBatch]);
+
+  // Load More: Immediately reveal buffered items without delay + prefetch next batch in background
+  const handleLoadMore = async () => {
+    const nextVisible = visibleCount + STEP_VISIBLE;
+    setVisibleCount(nextVisible);
+
+    // If buffer needs replenishment and API has more items, fetch in background
+    if (bufferedJobs.length - nextVisible < BATCH_SIZE && hasMoreApi && !loadingMore) {
+      setLoadingMore(true);
+      try {
+        const nextBatch = await fetchJobsBatch(apiPage, selectedCountry, selectedState, searchQuery);
+        if (nextBatch?.success && Array.isArray(nextBatch.data) && nextBatch.data.length > 0) {
+          setBufferedJobs((prev) => {
+            const existingIds = new Set(prev.map((j) => j._id));
+            const newItems = nextBatch.data.filter((j) => !existingIds.has(j._id));
+            return [...prev, ...newItems];
+          });
+          setApiPage((p) => p + 1);
+          setHasMoreApi(nextBatch.data.length === BATCH_SIZE);
+        } else {
+          setHasMoreApi(false);
+        }
+      } catch (err) {
+        console.error('Load more prefetch error:', err);
+      } finally {
+        setLoadingMore(false);
+      }
+    }
+  };
+
+  // Handler for state change
   const handleStateSelect = (stateSlug) => {
     if (stateSlug === 'all') {
       setSelectedState('all');
-      setPage(1);
     } else if (stateSlug === 'all-india') {
       setSelectedState('all-india');
-      setPage(1);
     } else {
       router.push(`/state/${stateSlug}/jobs`);
     }
@@ -206,18 +298,15 @@ function JobsContent() {
   // Handler for country change
   const handleCountrySelect = (countrySlug) => {
     setSelectedCountry(countrySlug);
-    // If switching outside India, reset Indian state filter
     if (countrySlug !== 'india' && countrySlug !== 'all') {
       setSelectedState('all');
     }
-    setPage(1);
   };
 
   // Handler for keyword search
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     setSearchQuery(searchInput);
-    setPage(1);
   };
 
   // Reset all filters
@@ -226,7 +315,6 @@ function JobsContent() {
     setSelectedState('all');
     setSearchQuery('');
     setSearchInput('');
-    setPage(1);
   };
 
   const hasActiveFilters =
@@ -286,21 +374,7 @@ function JobsContent() {
     }
   };
 
-  const getPaginationItems = (current, total) => {
-    if (total <= 9) {
-      return Array.from({ length: total }, (_, i) => i + 1);
-    }
-    if (current <= 4) {
-      return [1, 2, 3, 4, 5, 6, '...', total - 1, total];
-    }
-    if (current >= total - 3) {
-      return [1, 2, '...', total - 5, total - 4, total - 3, total - 2, total - 1, total];
-    }
-    return [1, '...', current - 2, current - 1, current, current + 1, current + 2, '...', total];
-  };
-
-  const startItem = totalJobs === 0 ? 0 : (page - 1) * LIMIT + 1;
-  const endItem = Math.min(page * LIMIT, totalJobs);
+  const visibleJobs = bufferedJobs.slice(0, visibleCount);
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-slate-900 font-sans">
@@ -313,45 +387,53 @@ function JobsContent() {
 
           {/* 1. LEFT SKYSCRAPER AD SPACE */}
           <aside className="hidden xl:block xl:col-span-2 sticky top-20">
-            <div className="bg-[#e7f9ee] border border-[#a3e6be] rounded border-dashed p-4 min-h-[600px] flex flex-col items-center justify-between text-center relative overflow-hidden group">
-              <div className="w-full flex items-center justify-between text-[10px] text-emerald-800 font-bold uppercase tracking-wider">
-                <span>Available at</span>
-                <span className="font-extrabold text-xs">GoDaddy</span>
-              </div>
-
-              <div className="my-auto space-y-4">
-                <div className="w-16 h-16 bg-emerald-600 text-white rounded-full flex items-center justify-center text-xl font-bold mx-auto shadow-md">
-                  Go
+            <DynamicAdSlot
+              slotKey="jobs_left_skyscraper"
+              dimensions="160 x 400"
+              formatName="Jobs Left Skyscraper"
+              className="w-[160px] h-[400px] mx-auto"
+              minHeight="400px"
+            >
+              <div className="w-[160px] h-[400px] mx-auto bg-[#e7f9ee] border border-[#a3e6be] rounded border-dashed p-3 flex flex-col items-center justify-between text-center relative overflow-hidden group">
+                <div className="w-full flex items-center justify-between text-[10px] text-emerald-800 font-bold uppercase tracking-wider">
+                  <span>Available at</span>
+                  <span className="font-bold text-xs">GoDaddy</span>
                 </div>
-                <h4 className="font-black text-slate-900 text-base leading-tight">
-                  GET A .AI DOMAIN NAME.
-                </h4>
-                <div className="text-2xl font-black text-emerald-800">.AI</div>
-                <button className="bg-black hover:bg-zinc-800 text-white text-xs font-bold px-5 py-2 rounded transition shadow uppercase">
-                  Start Today
-                </button>
-              </div>
 
-              <span className="text-[10px] text-slate-400">Sponsored Banner</span>
-            </div>
+                <div className="my-auto space-y-2.5">
+                  <div className="w-14 h-14 bg-emerald-600 text-white rounded-full flex items-center justify-center text-lg font-bold mx-auto shadow-md">
+                    Go
+                  </div>
+                  <h4 className="font-black text-slate-900 text-sm leading-tight">
+                    GET A .AI DOMAIN NAME.
+                  </h4>
+                  <div className="text-xl font-black text-emerald-800">.AI</div>
+                  <button className="bg-black hover:bg-zinc-800 text-white text-xs font-bold px-4 py-1.5 rounded transition shadow uppercase">
+                    Start Today
+                  </button>
+                </div>
+
+                <span className="text-[10px] text-slate-400">Sponsored Banner</span>
+              </div>
+            </DynamicAdSlot>
           </aside>
 
           {/* 2. MAIN JOBS STREAM */}
           <main className="col-span-1 lg:col-span-8 xl:col-span-7 space-y-4">
 
             {/* Breadcrumb Aligned with Content */}
-            <div className="text-xs text-slate-500 mb-1 flex items-center gap-1 font-medium">
-              <Link href="/" className="hover:text-blue-600 text-blue-600 underline">
+            <div className="text-xs sm:text-sm text-slate-600 mb-1 flex items-center gap-1.5 font-semibold">
+              <Link href="/" className="hover:text-blue-700 text-blue-600 underline font-bold">
                 Home
               </Link>
-              <span>›</span>
-              <Link href="/jobs" className="hover:text-blue-600 text-blue-600 underline">
+              <span className="text-slate-400 font-bold select-none">›</span>
+              <Link href="/jobs" className="hover:text-blue-700 text-blue-600 underline font-bold">
                 Jobs
               </Link>
               {activeStateName && (
                 <>
-                  <span>›</span>
-                  <span className="text-slate-800 font-bold">{activeStateName}</span>
+                  <span className="text-slate-400 font-bold select-none">›</span>
+                  <span className="text-slate-900 font-bold">{activeStateName}</span>
                 </>
               )}
             </div>
@@ -378,11 +460,10 @@ function JobsContent() {
                 </div>
 
                 {/* Dropdowns Group: 2-column grid on mobile, flex on desktop */}
-                <div className={`grid gap-1.5 sm:flex sm:items-center sm:gap-2 ${
-                  selectedCountry === 'india' || selectedCountry === 'all'
-                    ? 'grid-cols-2'
-                    : 'grid-cols-1'
-                }`}>
+                <div className={`grid gap-1.5 sm:flex sm:items-center sm:gap-2 ${selectedCountry === 'india' || selectedCountry === 'all'
+                  ? 'grid-cols-2'
+                  : 'grid-cols-1'
+                  }`}>
                   {/* 1. Country Dropdown */}
                   <div className="relative w-full sm:w-auto">
                     <div className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-blue-600 flex items-center">
@@ -414,11 +495,10 @@ function JobsContent() {
                       <select
                         value={selectedState}
                         onChange={(e) => handleStateSelect(e.target.value)}
-                        className={`w-full sm:w-auto pl-7 pr-6 py-1.5 sm:py-1 text-xs font-medium bg-white border rounded-lg focus:outline-none focus:ring-1.5 focus:ring-blue-500/20 focus:border-blue-600 shadow-2xs cursor-pointer appearance-none transition truncate ${
-                          selectedState !== 'all'
-                            ? 'border-blue-500 text-blue-800 font-semibold bg-blue-50/30'
-                            : 'border-slate-300 text-slate-800 hover:border-blue-400'
-                        }`}
+                        className={`w-full sm:w-auto pl-7 pr-6 py-1.5 sm:py-1 text-xs font-medium bg-white border rounded-lg focus:outline-none focus:ring-1.5 focus:ring-blue-500/20 focus:border-blue-600 shadow-2xs cursor-pointer appearance-none transition truncate ${selectedState !== 'all'
+                          ? 'border-blue-500 text-blue-800 font-semibold bg-blue-50/30'
+                          : 'border-slate-300 text-slate-800 hover:border-blue-400'
+                          }`}
                         aria-label="Filter by State"
                       >
                         <option value="all">📍 All States &amp; UTs</option>
@@ -502,11 +582,10 @@ function JobsContent() {
                   <button
                     type="button"
                     onClick={() => handleStateSelect('all')}
-                    className={`px-2.5 py-0.5 text-[11px] rounded-md font-medium whitespace-nowrap transition shrink-0 cursor-pointer ${
-                      selectedState === 'all'
-                        ? 'bg-blue-600 text-white shadow-2xs font-semibold'
-                        : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 shadow-2xs'
-                    }`}
+                    className={`px-2.5 py-0.5 text-[11px] rounded-md font-medium whitespace-nowrap transition shrink-0 cursor-pointer ${selectedState === 'all'
+                      ? 'bg-blue-600 text-white shadow-2xs font-semibold'
+                      : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 shadow-2xs'
+                      }`}
                   >
                     All
                   </button>
@@ -519,11 +598,10 @@ function JobsContent() {
                         key={item.slug}
                         type="button"
                         onClick={() => handleStateSelect(item.slug)}
-                        className={`px-2.5 py-0.5 text-[11px] rounded-md font-medium whitespace-nowrap transition shrink-0 cursor-pointer ${
-                          isActive
-                            ? 'bg-blue-600 text-white shadow-2xs font-semibold'
-                            : 'bg-white hover:bg-blue-50/80 text-slate-700 hover:text-blue-700 border border-slate-200/90 shadow-2xs'
-                        }`}
+                        className={`px-2.5 py-0.5 text-[11px] rounded-md font-medium whitespace-nowrap transition shrink-0 cursor-pointer ${isActive
+                          ? 'bg-blue-600 text-white shadow-2xs font-semibold'
+                          : 'bg-white hover:bg-blue-50/80 text-slate-700 hover:text-blue-700 border border-slate-200/90 shadow-2xs'
+                          }`}
                       >
                         {item.shortName}
                       </button>
@@ -569,7 +647,7 @@ function JobsContent() {
 
                     {searchQuery && (
                       <span className="inline-flex items-center gap-1 bg-slate-200 text-slate-800 font-medium px-2 py-0.2 rounded text-[11px]">
-                        <span>"{searchQuery}"</span>
+                        <span>&ldquo;{searchQuery}&rdquo;</span>
                         <button
                           type="button"
                           onClick={() => {
@@ -594,6 +672,17 @@ function JobsContent() {
 
             </div>
 
+            {/* Mobile-only Compact Summary & List/Grid Switcher */}
+            {!loading && visibleJobs.length > 0 && (
+              <div className="flex sm:hidden items-center justify-between gap-2 text-[11px] pb-1">
+                <span className="inline-flex items-center font-semibold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-lg tabular-nums truncate">
+                  {totalJobs} {totalJobs === 1 ? 'job' : 'jobs'} found
+                  {activeStateName ? ` for ${activeStateName}` : ''}
+                </span>
+                <StateMobileViewToggle view={mobileView} onChange={setMobileView} />
+              </div>
+            )}
+
             {/* Jobs List */}
             {loading ? (
               <div className="space-y-6">
@@ -611,7 +700,7 @@ function JobsContent() {
                   </div>
                 ))}
               </div>
-            ) : jobs.length === 0 ? (
+            ) : visibleJobs.length === 0 ? (
               /* Empty State */
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-8 text-center space-y-3 my-4">
                 <div className="w-12 h-12 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center mx-auto shadow-2xs">
@@ -636,161 +725,233 @@ function JobsContent() {
                 </div>
               </div>
             ) : (
-              <div className="divide-y divide-slate-200">
-                {jobs.map((job) => {
+              <div
+                className={
+                  mobileView === 'list'
+                    ? 'space-y-2.5 sm:space-y-0 sm:divide-y sm:divide-slate-200'
+                    : 'divide-y divide-slate-200'
+                }
+              >
+                {/* 1st Ad Position: Right before 1st card */}
+                <ListingFeedAd position="top" />
+
+                {visibleJobs.map((job, index) => {
                   const mediaUrl = getImageUrl(job.featured_media);
+                  const cardNumber = index + 1;
+                  // Ad injection: after 5th card, then every 7 cards continuous
+                  const isAdPosition = cardNumber === 5 || (cardNumber > 5 && (cardNumber - 5) % 7 === 0);
+                  const jobHref = `/job/${job.slug || job._id}`;
+                  const mobileDept =
+                    job.dept ||
+                    job.conducting_authority ||
+                    job.department?.name ||
+                    job.organization ||
+                    'Govt. Recruitment';
+                  const mobileState = resolveListingStateName(
+                    job,
+                    activeStateName || 'All India'
+                  );
+                  const mobileLastDate = formatMobileListingDate(
+                    job.app_ends || job.dates?.last_date || job.created_at || job.createdAt,
+                    'Open'
+                  );
 
                   return (
-                    <article
-                      key={job._id}
-                      className="py-5 first:pt-0 last:pb-0 flex flex-col sm:flex-row gap-4 sm:gap-5 group"
-                    >
-                      {/* Left Thumbnail Image */}
-                      <div className="w-full sm:w-72 h-44 sm:h-44 border border-slate-200 rounded-sm overflow-hidden bg-slate-50 shrink-0 relative">
-                        <img
-                          src={mediaUrl}
-                          alt={job.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          onError={(e) => {
-                            if (!e.currentTarget.dataset.fallback) {
-                              e.currentTarget.dataset.fallback = 'true';
-                              e.currentTarget.src = '/job-search.png';
-                            } else {
-                              e.currentTarget.style.display = 'none';
-                            }
-                          }}
-                        />
-                      </div>
+                    <React.Fragment key={job._id || index}>
+                      {mobileView === 'list' && (
+                        <div className="sm:hidden">
+                          <StateMobileListingCard
+                            href={jobHref}
+                            media={job.featured_media || job.image}
+                            fallbackImg="/job-search.png"
+                            badgeLabel="Job"
+                            title={job.title}
+                            metaPrimary={mobileDept}
+                            stateName={mobileState}
+                            datePrefix="Last:"
+                            scheduleDate={mobileLastDate}
+                            ctaLabel="Apply"
+                          />
+                        </div>
+                      )}
 
-                      {/* Right Details */}
-                      <div className="flex-1 flex flex-col justify-between">
-                        <div>
-                          <Link href={`/job/${job.slug || job._id}`}>
-                            <h2 className="text-base sm:text-lg font-semibold text-slate-900 group-hover:text-blue-600 transition-colors leading-snug">
-                              {job.title}
-                            </h2>
+                      <article
+                        className={`py-5 first:pt-0 last:pb-0 ${
+                          mobileView === 'list' ? 'hidden sm:flex' : 'flex'
+                        } flex-col sm:flex-row gap-4 sm:gap-5 group`}
+                      >
+                        {/* Left Thumbnail Image */}
+                        <div className="w-full sm:w-72 h-44 sm:h-44 border border-slate-200 rounded-sm overflow-hidden bg-slate-50 shrink-0 relative">
+                          <Link href={`/job/${job.slug || job._id}`} title={job.title} className="block w-full h-full">
+                            <img
+                              src={mediaUrl}
+                              alt={job.title}
+                              title={job.title}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              onError={(e) => {
+                                if (!e.currentTarget.dataset.fallback) {
+                                  e.currentTarget.dataset.fallback = 'true';
+                                  e.currentTarget.src = '/job-search.png';
+                                } else {
+                                  e.currentTarget.style.display = 'none';
+                                }
+                              }}
+                            />
                           </Link>
+                        </div>
 
-                          {/* Meta Information Line */}
-                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-500 font-medium mt-1">
-                            <span>
-                              By{' '}
-                              <Link
-                                href={`/author/${job.author?.nicename || job.author?.name || 'DigitalDeepak'}`}
-                                className="text-slate-700 font-medium hover:text-blue-600 hover:underline"
-                              >
-                                {job.author?.name || 'Mohit'}
-                              </Link>
-                            </span>
-                            <span>|</span>
-                            <DepartmentLink job={job} />
-                            <span>|</span>
-                            <span>{formatDate(job.created_at || job.createdAt)}</span>
-                            <span>|</span>
-                            <StateLink state={job.state} dept={job.dept} hideDeptFallback={true} />
+                        {/* Right Details */}
+                        <div className="flex-1 flex flex-col justify-between">
+                          <div>
+                            <Link href={`/job/${job.slug || job._id}`} title={job.title}>
+                              <h2 className="text-base sm:text-lg font-semibold text-slate-900 group-hover:text-blue-600 transition-colors leading-snug" title={job.title}>
+                                {job.title}
+                              </h2>
+                            </Link>
+
+                            {/* Meta Information Line */}
+                            <div className="flex items-center flex-nowrap sm:flex-wrap gap-x-1.5 sm:gap-x-2 text-[11px] sm:text-sm text-slate-500 sm:text-slate-600 font-normal mt-1.5 overflow-hidden whitespace-nowrap">
+                              <span className="shrink-0 truncate max-w-[110px] sm:max-w-none">
+                                By{' '}
+                                <Link
+                                  href={`/author/${job.author?.nicename || job.author?.name || 'DigitalDeepak'}`}
+                                  className="text-slate-800 font-medium hover:text-blue-600 hover:underline"
+                                  title={job.author?.name || 'Author'}
+                                >
+                                  {job.author?.name || 'Mohit'}
+                                </Link>
+                              </span>
+
+                              {/* Desktop-only separator & Department link */}
+                              <span className="hidden sm:inline text-slate-300 select-none">|</span>
+                              <div className="hidden sm:inline-flex">
+                                <DepartmentLink job={job} className="text-slate-800 font-medium hover:text-blue-600 hover:underline transition-colors" />
+                              </div>
+
+                              <span className="text-slate-300 select-none shrink-0">|</span>
+                              <span className="shrink-0 text-slate-600">{formatDate(job.created_at || job.createdAt)}</span>
+
+                              <span className="text-slate-300 select-none shrink-0">|</span>
+                              <div className="shrink-0 truncate max-w-[120px] sm:max-w-none">
+                                <StateLink state={job.state} dept={job.dept} hideDeptFallback={true} className="text-slate-800 font-medium hover:text-blue-600 hover:underline" />
+                              </div>
+                            </div>
+
+                            {/* Excerpt Snippet */}
+                            <p className="text-sm text-slate-600 font-normal mt-2 sm:mt-2.5 line-clamp-2 leading-relaxed">
+                              {job.description?.replace(/\\r\\n|\\n|\\r/g, ' ').replace(/\b(rn)+\b/gi, '').replace(/<[^>]*>?/gm, '').trim() ||
+                                `Apply online for ${job.title}. Check complete eligibility, fees, vacancy details, and official notification.`}
+                            </p>
                           </div>
 
-                          {/* Excerpt Snippet */}
-                          <p className="text-xs sm:text-sm text-slate-600 mt-2.5 line-clamp-2 leading-relaxed">
-                            {job.description?.replace(/<[^>]*>?/gm, '') ||
-                              `Apply online for ${job.title}. Check complete eligibility, fees, vacancy details, and official notification.`}
-                          </p>
-                        </div>
+                          {/* Last Date Highlight on Left + Department on Right (Mobile Only) */}
+                          <div className="mt-3.5 text-xs sm:text-sm text-slate-700 font-normal flex items-center justify-between gap-2">
+                            <div className="shrink-0">
+                              Last Date:{' '}
+                              <span className="text-slate-900 font-semibold">
+                                {formatDate(job.app_ends || job.dates?.last_date)}
+                              </span>
+                            </div>
 
-                        {/* Last Date Highlight */}
-                        <div className="mt-4 text-xs text-slate-700">
-                          Last Date:{' '}
-                          <span className="text-slate-900 font-semibold">
-                            {formatDate(job.app_ends || job.dates?.last_date)}
-                          </span>
+                            {/* Mobile-Only Department: Aligned right, truncated if long */}
+                            <div className="sm:hidden min-w-0 max-w-[55%] text-right truncate">
+                              <DepartmentLink
+                                job={job}
+                                style={{ maxWidth: '100%' }}
+                                className="text-slate-600 hover:text-blue-600 hover:underline transition-colors truncate block text-xs"
+                              />
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </article>
+                      </article>
+
+                      {/* Continuous in-feed ad injection */}
+                      {isAdPosition && (
+                        <ListingFeedAd position={`feed-${cardNumber}`} />
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </div>
             )}
 
-            {/* Pagination Controls */}
+            {/* Load More Controls (Zero-delay buffer reveal + prefetch) */}
             {!loading && totalJobs > 0 && (
-              <div className="pt-6 pb-2 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div className="text-xs sm:text-sm text-slate-500 font-medium">
-                  Showing {startItem} to {endItem} of {totalJobs} results
+              <div className="pt-8 pb-4 border-t border-slate-200 flex flex-col items-center justify-center gap-3">
+                <div className="text-xs sm:text-sm text-slate-500 font-medium flex items-center gap-2">
+                  <span>
+                    Showing <strong className="text-slate-900 font-bold">{Math.min(visibleCount, totalJobs)}</strong> of{' '}
+                    <strong className="text-slate-900 font-bold">{totalJobs}</strong> jobs
+                  </span>
+                  <span className="text-slate-300">•</span>
+                  <span className="text-blue-600 font-semibold">
+                    {Math.round((Math.min(visibleCount, totalJobs) / totalJobs) * 100)}%
+                  </span>
                 </div>
 
-                <div className="inline-flex items-center rounded-md border border-slate-200 bg-white overflow-hidden text-xs sm:text-sm shadow-xs">
-                  {/* Previous button */}
-                  <button
-                    disabled={page <= 1}
-                    onClick={() => setPage(page - 1)}
-                    className="px-2.5 py-1.5 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed border-r border-slate-200 transition font-medium"
-                    aria-label="Previous Page"
-                  >
-                    ‹
-                  </button>
-
-                  {/* Page number buttons */}
-                  {getPaginationItems(page, totalPages).map((item, index) => {
-                    if (item === '...') {
-                      return (
-                        <span
-                          key={`dots-${index}`}
-                          className="px-3 py-1.5 text-slate-400 border-r border-slate-200 font-medium select-none"
-                        >
-                          ...
-                        </span>
-                      );
-                    }
-
-                    const isCurrent = item === page;
-                    return (
-                      <button
-                        key={item}
-                        onClick={() => setPage(item)}
-                        className={`px-3 py-1.5 transition border-r border-slate-200 last:border-r-0 ${isCurrent
-                            ? 'bg-blue-600 text-white font-semibold'
-                            : 'text-blue-600 hover:bg-slate-50 font-medium'
-                          }`}
-                      >
-                        {item}
-                      </button>
-                    );
-                  })}
-
-                  {/* Next button */}
-                  <button
-                    disabled={page >= totalPages}
-                    onClick={() => setPage(page + 1)}
-                    className="px-2.5 py-1.5 text-slate-500 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed transition font-medium"
-                    aria-label="Next Page"
-                  >
-                    ›
-                  </button>
+                <div className="w-full max-w-xs h-1.5 bg-slate-100 rounded-full overflow-hidden border border-slate-200">
+                  <div
+                    className="h-full bg-blue-600 transition-all duration-300 rounded-full"
+                    style={{
+                      width: `${Math.min(100, (Math.min(visibleCount, totalJobs) / totalJobs) * 100)}%`,
+                    }}
+                  />
                 </div>
+
+                {visibleCount < totalJobs ? (
+                  <button
+                    type="button"
+                    onClick={handleLoadMore}
+                    disabled={loadingMore && bufferedJobs.length <= visibleCount}
+                    className="mt-2 px-7 py-2.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs sm:text-sm rounded-xl shadow-xs transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {loadingMore && bufferedJobs.length <= visibleCount ? (
+                      <>
+                        <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        <span>Loading More Jobs...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Load More Jobs</span>
+                        <ChevronRight size={15} className="rotate-90" />
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <div className="mt-2 py-2 px-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 font-semibold flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    <span>You&apos;ve viewed all {totalJobs} jobs matching this filter</span>
+                  </div>
+                )}
               </div>
             )}
           </main>
 
           {/* 3. RIGHT SIDEBAR WIDGET */}
           <aside className="col-span-1 lg:col-span-4 xl:col-span-3 space-y-6 sticky top-20">
+            {/* Top Right Square Ad Space */}
+            <SidebarTopSquareAd />
+
             {/* Widget Box: Jobs Expiring Soon / MCQ Questions */}
             <div className="bg-[#f0f2f5] border border-slate-300 rounded-lg overflow-hidden">
               {/* Tab Header */}
               <div className="flex items-center bg-[#e4e7ec] border-b border-slate-300">
                 <button
+                  type="button"
                   onClick={() => setRightTab('expiring')}
-                  className={`flex-1 py-3.5 px-3 text-center text-xs sm:text-sm whitespace-nowrap font-normal transition ${rightTab === 'expiring'
-                      ? 'bg-[#f0f2f5] text-slate-900 rounded-tl-lg font-medium'
-                      : 'text-blue-600 hover:text-blue-700 font-medium'
+                  className={`flex-1 py-3.5 px-3 text-center text-xs sm:text-sm whitespace-nowrap transition cursor-pointer border-b-2 ${rightTab === 'expiring'
+                    ? 'bg-[#f0f2f5] text-blue-600 font-bold border-blue-600 rounded-tl-lg'
+                    : 'text-slate-600 hover:text-slate-900 font-medium border-transparent'
                     }`}
                 >
                   Jobs Expiring Soon
                 </button>
                 <button
+                  type="button"
                   onClick={() => setRightTab('mcq')}
-                  className={`flex-1 py-3.5 px-3 text-center text-xs sm:text-sm whitespace-nowrap font-normal transition ${rightTab === 'mcq'
-                      ? 'bg-[#f0f2f5] text-slate-900 rounded-tr-lg font-medium'
-                      : 'text-blue-600 hover:text-blue-700 font-medium'
+                  className={`flex-1 py-3.5 px-3 text-center text-xs sm:text-sm whitespace-nowrap transition cursor-pointer border-b-2 ${rightTab === 'mcq'
+                    ? 'bg-[#f0f2f5] text-blue-600 font-bold border-blue-600 rounded-tr-lg'
+                    : 'text-slate-600 hover:text-slate-900 font-medium border-transparent'
                     }`}
                 >
                   MCQ Questions
@@ -894,7 +1055,7 @@ function JobsContent() {
             </div>
 
             {/* In-Sidebar Banner Ad Slot */}
-            <div className="bg-[#e7f9ee] border border-[#a3e6be] rounded border-dashed p-4 text-center relative overflow-hidden">
+            {/* <div className="bg-[#e7f9ee] border border-[#a3e6be] rounded border-dashed p-4 text-center relative overflow-hidden">
               <div className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider mb-2">
                 Sponsored Banner
               </div>
@@ -907,7 +1068,7 @@ function JobsContent() {
               <button className="mt-3 bg-black hover:bg-zinc-800 text-white font-bold text-xs px-4 py-1.5 rounded transition shadow-sm">
                 Book Now
               </button>
-            </div>
+            </div> */}
           </aside>
 
         </div>

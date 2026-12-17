@@ -23,6 +23,8 @@ import {
   ShieldCheck,
   Eye,
   CheckCheck,
+  Clock,
+  Calendar,
 } from 'lucide-react';
 import { getAuthToken } from '@/utils/auth';
 import { slugify } from '@/utils/slug';
@@ -31,6 +33,225 @@ import { toast } from '@/context/ToastContext';
 import { BACKEND_URL } from '@/utils/api';
 
 const API_BASE = BACKEND_URL;
+
+// Professional Color Themes for Card Border, Badge & Tagline
+const THEMES = {
+  emerald: {
+    id: 'emerald',
+    name: 'Emerald (Free)',
+    border: 'border-emerald-500 ring-4 ring-emerald-500/20',
+    badge: 'bg-emerald-600 text-white',
+    pill: 'bg-emerald-50 text-emerald-800 border border-emerald-200',
+    taglineText: 'text-emerald-800 font-semibold',
+    taglineBox: 'bg-emerald-50/90 border border-emerald-200/90 text-emerald-950 font-medium',
+    check: 'bg-emerald-100 text-emerald-700',
+    button: 'bg-emerald-600 hover:bg-emerald-700',
+    swatchBg: 'bg-emerald-500',
+  },
+  amber: {
+    id: 'amber',
+    name: 'Amber (Popular)',
+    border: 'border-amber-500 ring-4 ring-amber-500/20',
+    badge: 'bg-amber-500 text-white',
+    pill: 'bg-amber-50 text-amber-900 border border-amber-200',
+    taglineText: 'text-amber-800 font-semibold',
+    taglineBox: 'bg-amber-50/90 border border-amber-200/90 text-amber-950 font-medium',
+    check: 'bg-amber-100 text-amber-700',
+    button: 'bg-amber-600 hover:bg-amber-700',
+    swatchBg: 'bg-amber-500',
+  },
+  purple: {
+    id: 'purple',
+    name: 'Purple (Value)',
+    border: 'border-purple-500 ring-4 ring-purple-500/20',
+    badge: 'bg-purple-600 text-white',
+    pill: 'bg-purple-50 text-purple-800 border border-purple-200',
+    taglineText: 'text-purple-800 font-semibold',
+    taglineBox: 'bg-purple-50/90 border border-purple-200/90 text-purple-950 font-medium',
+    check: 'bg-purple-100 text-purple-700',
+    button: 'bg-purple-600 hover:bg-purple-700',
+    swatchBg: 'bg-purple-500',
+  },
+  blue: {
+    id: 'blue',
+    name: 'Blue (Pro)',
+    border: 'border-blue-500 ring-4 ring-blue-500/20',
+    badge: 'bg-blue-600 text-white',
+    pill: 'bg-blue-50 text-blue-800 border border-blue-200',
+    taglineText: 'text-blue-800 font-semibold',
+    taglineBox: 'bg-blue-50/90 border border-blue-200/90 text-blue-950 font-medium',
+    check: 'bg-blue-100 text-blue-700',
+    button: 'bg-[#2271b1] hover:bg-[#135e96]',
+    swatchBg: 'bg-blue-500',
+  },
+  rose: {
+    id: 'rose',
+    name: 'Rose (Special)',
+    border: 'border-rose-500 ring-4 ring-rose-500/20',
+    badge: 'bg-rose-600 text-white',
+    pill: 'bg-rose-50 text-rose-800 border border-rose-200',
+    taglineText: 'text-rose-800 font-semibold',
+    taglineBox: 'bg-rose-50/90 border border-rose-200/90 text-rose-950 font-medium',
+    check: 'bg-rose-100 text-rose-700',
+    button: 'bg-rose-600 hover:bg-rose-700',
+    swatchBg: 'bg-rose-500',
+  },
+  indigo: {
+    id: 'indigo',
+    name: 'Indigo (Pass)',
+    border: 'border-indigo-500 ring-4 ring-indigo-500/20',
+    badge: 'bg-indigo-600 text-white',
+    pill: 'bg-indigo-50 text-indigo-800 border border-indigo-200',
+    taglineText: 'text-indigo-800 font-semibold',
+    taglineBox: 'bg-indigo-50/90 border border-indigo-200/90 text-indigo-950 font-medium',
+    check: 'bg-indigo-100 text-indigo-700',
+    button: 'bg-indigo-600 hover:bg-indigo-700',
+    swatchBg: 'bg-indigo-500',
+  },
+  teal: {
+    id: 'teal',
+    name: 'Teal (Starter)',
+    border: 'border-teal-500 ring-4 ring-teal-500/20',
+    badge: 'bg-teal-600 text-white',
+    pill: 'bg-teal-50 text-teal-800 border border-teal-200',
+    taglineText: 'text-teal-800 font-semibold',
+    taglineBox: 'bg-teal-50/90 border border-teal-200/90 text-teal-950 font-medium',
+    check: 'bg-teal-100 text-teal-700',
+    button: 'bg-teal-600 hover:bg-teal-700',
+    swatchBg: 'bg-teal-500',
+  },
+};
+
+const BADGE_PRESETS = [
+  { label: '100% FREE', theme: 'emerald' },
+  { label: 'MOST POPULAR', theme: 'amber' },
+  { label: 'BEST VALUE', theme: 'purple' },
+  { label: 'POPULAR PASS', theme: 'indigo' },
+  { label: 'RECOMMENDED', theme: 'blue' },
+  { label: 'LIMITED OFFER', theme: 'rose' },
+];
+
+const resolvePlanTheme = (item) => {
+  if (item?.color_theme && THEMES[item.color_theme]) {
+    return THEMES[item.color_theme];
+  }
+  const badgeStr = (item?.badge || '').toLowerCase();
+  if (badgeStr.includes('free') || item?.is_free || Number(item?.price) === 0) {
+    return THEMES.emerald;
+  }
+  if (badgeStr.includes('popular') || item?.is_popular) {
+    return THEMES.amber;
+  }
+  if (badgeStr.includes('value')) {
+    return THEMES.purple;
+  }
+  if (badgeStr.includes('pass')) {
+    return THEMES.indigo;
+  }
+  if (badgeStr.includes('offer') || badgeStr.includes('hot') || badgeStr.includes('limited')) {
+    return THEMES.rose;
+  }
+  if (badgeStr.includes('recommend') || badgeStr.includes('pro')) {
+    return THEMES.blue;
+  }
+  return THEMES.purple;
+};
+
+const renderTagline = (tagline, taglineColor, theme) => {
+  if (!tagline) return null;
+  if (taglineColor === 'theme_text') {
+    return (
+      <p className={`text-xs mt-1.5 leading-relaxed ${theme.taglineText}`}>
+        {tagline}
+      </p>
+    );
+  }
+  if (taglineColor === 'slate_dark') {
+    return (
+      <p className="text-xs mt-1.5 leading-relaxed text-slate-800 font-semibold">
+        {tagline}
+      </p>
+    );
+  }
+  if (taglineColor === 'slate_muted') {
+    return (
+      <p className="text-xs mt-1.5 leading-relaxed text-slate-600 font-medium">
+        {tagline}
+      </p>
+    );
+  }
+  // Default: theme_box (styled background box with themed border and high contrast)
+  return (
+    <div className={`mt-2 p-2 rounded-xl text-xs leading-relaxed ${theme.taglineBox}`}>
+      {tagline}
+    </div>
+  );
+};
+
+// Professional Expiration Tenure Presets & Helpers
+const TENURE_PRESETS = [
+  { label: '30 Days', value: 30, unit: 'days' },
+  { label: '60 Days', value: 60, unit: 'days' },
+  { label: '90 Days', value: 90, unit: 'days' },
+  { label: '1 Month', value: 1, unit: 'months' },
+  { label: '3 Months', value: 3, unit: 'months' },
+  { label: '6 Months', value: 6, unit: 'months' },
+  { label: '1 Year', value: 1, unit: 'years' },
+  { label: '2 Years', value: 2, unit: 'years' },
+  { label: 'Lifetime', value: 1, unit: 'lifetime' },
+];
+
+const computeTenureHelper = (val, unit) => {
+  const num = unit === 'lifetime' ? 1 : Math.max(1, Number(val) || 1);
+  let label = `${num} Year${num > 1 ? 's' : ''}`;
+  let days = 365;
+
+  if (unit === 'days') {
+    label = `${num} Day${num > 1 ? 's' : ''}`;
+    days = num;
+  } else if (unit === 'months') {
+    label = `${num} Month${num > 1 ? 's' : ''}`;
+    days = Math.round(num * 30.4375);
+  } else if (unit === 'years') {
+    label = `${num} Year${num > 1 ? 's' : ''}`;
+    days = num * 365;
+  } else if (unit === 'lifetime') {
+    label = 'Lifetime';
+    days = 36500;
+  }
+
+  return { label, days, num };
+};
+
+const parsePlanTenure = (plan) => {
+  if (plan.duration_unit) {
+    return {
+      duration_value: plan.duration_unit === 'lifetime' ? 1 : Number(plan.duration_value) || 1,
+      duration_unit: plan.duration_unit,
+    };
+  }
+  const str = (plan.validity || '').toLowerCase();
+  const days = Number(plan.validity_days) || 365;
+
+  if (str.includes('lifetime') || days >= 36500) {
+    return { duration_value: 1, duration_unit: 'lifetime' };
+  }
+  if (str.includes('day')) {
+    const match = str.match(/\d+/);
+    return { duration_value: match ? Number(match[0]) : days, duration_unit: 'days' };
+  }
+  if (str.includes('month')) {
+    const match = str.match(/\d+/);
+    return { duration_value: match ? Number(match[0]) : Math.round(days / 30), duration_unit: 'months' };
+  }
+  if (str.includes('year')) {
+    const match = str.match(/\d+/);
+    return { duration_value: match ? Number(match[0]) : Math.round(days / 365), duration_unit: 'years' };
+  }
+  if (days <= 60) return { duration_value: days, duration_unit: 'days' };
+  if (days < 365) return { duration_value: Math.round(days / 30), duration_unit: 'months' };
+  return { duration_value: Math.round(days / 365) || 1, duration_unit: 'years' };
+};
 
 export default function MockTestPlansManagePage() {
   const { data: session } = useSession();
@@ -50,10 +271,14 @@ export default function MockTestPlansManagePage() {
     name: '',
     slug: '',
     tagline: '',
+    tagline_color: 'theme_box',
+    color_theme: 'amber',
     price: 299,
     original_price: 599,
     validity: '1 Year',
     validity_days: 365,
+    duration_value: 1,
+    duration_unit: 'years',
     is_free: false,
     is_popular: true,
     badge: 'MOST POPULAR',
@@ -111,10 +336,14 @@ export default function MockTestPlansManagePage() {
       name: '',
       slug: '',
       tagline: 'Full access to mock tests with solutions and analytics.',
+      tagline_color: 'theme_box',
+      color_theme: 'indigo',
       price: 299,
       original_price: 599,
       validity: '1 Year',
       validity_days: 365,
+      duration_value: 1,
+      duration_unit: 'years',
       is_free: false,
       is_popular: false,
       badge: 'POPULAR PASS',
@@ -135,14 +364,19 @@ export default function MockTestPlansManagePage() {
   const handleOpenEdit = (plan) => {
     setEditingPlan(plan);
     setFormErrors({});
+    const parsedTenure = parsePlanTenure(plan);
     setFormData({
       name: plan.name || '',
       slug: plan.slug || '',
       tagline: plan.tagline || '',
+      tagline_color: plan.tagline_color || 'theme_box',
+      color_theme: plan.color_theme || '',
       price: plan.price ?? 0,
       original_price: plan.original_price ?? 0,
       validity: plan.validity || '1 Year',
       validity_days: plan.validity_days || 365,
+      duration_value: parsedTenure.duration_value,
+      duration_unit: parsedTenure.duration_unit,
       is_free: Boolean(plan.is_free),
       is_popular: Boolean(plan.is_popular),
       badge: plan.badge || '',
@@ -158,14 +392,19 @@ export default function MockTestPlansManagePage() {
   const handleDuplicate = (plan) => {
     setEditingPlan(null);
     setFormErrors({});
+    const parsedTenure = parsePlanTenure(plan);
     setFormData({
       name: `${plan.name} (Copy)`,
       slug: `${plan.slug}-copy`,
       tagline: plan.tagline || '',
+      tagline_color: plan.tagline_color || 'theme_box',
+      color_theme: plan.color_theme || '',
       price: plan.price ?? 0,
       original_price: plan.original_price ?? 0,
       validity: plan.validity || '1 Year',
       validity_days: plan.validity_days || 365,
+      duration_value: parsedTenure.duration_value,
+      duration_unit: parsedTenure.duration_unit,
       is_free: Boolean(plan.is_free),
       is_popular: false,
       badge: plan.badge || '',
@@ -177,10 +416,59 @@ export default function MockTestPlansManagePage() {
     setIsFormOpen(true);
   };
 
+  // Badge Preset Handler with Theme sync
+  const applyBadgePreset = (preset) => {
+    setFormData((prev) => ({
+      ...prev,
+      badge: preset.label,
+      color_theme: preset.theme,
+    }));
+  };
+
+  // Expiration Tenure Handlers
+  const applyTenurePreset = (val, unit) => {
+    const { label, days, num } = computeTenureHelper(val, unit);
+    setFormData((prev) => ({
+      ...prev,
+      duration_value: num,
+      duration_unit: unit,
+      validity: label,
+      validity_days: days,
+    }));
+    if (formErrors.validity) {
+      setFormErrors((prev) => ({ ...prev, validity: null }));
+    }
+  };
+
+  const handleDurationChange = (val, unit) => {
+    const nextUnit = unit !== undefined ? unit : formData.duration_unit;
+    const nextVal = nextUnit === 'lifetime' ? 1 : val !== undefined ? val : formData.duration_value;
+    const { label, days, num } = computeTenureHelper(nextVal, nextUnit);
+    setFormData((prev) => ({
+      ...prev,
+      duration_value: num,
+      duration_unit: nextUnit,
+      validity: label,
+      validity_days: days,
+    }));
+    if (formErrors.validity) {
+      setFormErrors((prev) => ({ ...prev, validity: null }));
+    }
+  };
+
   // Handle Field Changes
   const handleFieldChange = (field, value) => {
     setFormData((prev) => {
       const next = { ...prev, [field]: value };
+      if (field === 'badge') {
+        const bLower = (value || '').toLowerCase();
+        if (bLower.includes('free')) next.color_theme = 'emerald';
+        else if (bLower.includes('popular')) next.color_theme = 'amber';
+        else if (bLower.includes('value')) next.color_theme = 'purple';
+        else if (bLower.includes('pass')) next.color_theme = 'indigo';
+        else if (bLower.includes('offer') || bLower.includes('limited') || bLower.includes('hot')) next.color_theme = 'rose';
+        else if (bLower.includes('recommend') || bLower.includes('pro')) next.color_theme = 'blue';
+      }
       if (field === 'price') {
         const numPrice = Number(value);
         if (numPrice === 0) {
@@ -190,6 +478,7 @@ export default function MockTestPlansManagePage() {
           }
           if (!prev.badge || prev.badge === 'POPULAR PASS' || prev.badge === 'MOST POPULAR') {
             next.badge = '100% FREE';
+            next.color_theme = 'emerald';
           }
         } else {
           next.is_free = false;
@@ -419,6 +708,8 @@ export default function MockTestPlansManagePage() {
       ? Math.round(((formData.original_price - formData.price) / formData.original_price) * 100)
       : 0;
 
+  const activeTheme = resolvePlanTheme(formData);
+
   return (
     <div className="space-y-6 w-full font-sans text-slate-800 pb-24">
       {/* Toast Alert */}
@@ -571,6 +862,7 @@ export default function MockTestPlansManagePage() {
       ) : (
         <div className="flex flex-wrap gap-5 items-stretch">
           {filteredPlans.map((plan) => {
+            const planTheme = resolvePlanTheme(plan);
             const isPopular = plan.is_popular;
             const isFree = plan.is_free || Number(plan.price) === 0;
             const isActive = plan.status === 'active';
@@ -581,23 +873,13 @@ export default function MockTestPlansManagePage() {
                 className={`w-full sm:w-[290px] max-w-[300px] rounded-3xl border-2 p-5 flex flex-col justify-between relative transition-all duration-300 shadow-xs hover:shadow-xl bg-white ${
                   !isActive
                     ? 'opacity-65 border-dashed border-slate-300'
-                    : isPopular
-                    ? 'border-amber-400 ring-4 ring-amber-400/15'
-                    : isFree
-                    ? 'border-emerald-400 ring-2 ring-emerald-400/10'
-                    : 'border-purple-400 ring-2 ring-purple-400/10'
+                    : planTheme.border
                 }`}
               >
                 {/* Top Badge */}
                 {plan.badge && (
                   <span
-                    className={`absolute -top-3 right-6 px-3 py-0.5 text-[10px] font-black rounded-full uppercase tracking-wider shadow-sm ${
-                      isPopular
-                        ? 'bg-amber-500 text-white'
-                        : isFree
-                        ? 'bg-emerald-500 text-white'
-                        : 'bg-purple-600 text-white'
-                    }`}
+                    className={`absolute -top-3 right-6 px-3 py-0.5 text-[10px] font-black rounded-full uppercase tracking-wider shadow-sm ${planTheme.badge}`}
                   >
                     {plan.badge}
                   </span>
@@ -607,13 +889,7 @@ export default function MockTestPlansManagePage() {
                   {/* Status Indicator & Plan Name Pill */}
                   <div className="flex items-center justify-between gap-2">
                     <span
-                      className={`inline-block px-2.5 py-0.5 text-[10px] font-bold rounded-lg uppercase tracking-wider ${
-                        isFree
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : isPopular
-                          ? 'bg-amber-50 text-amber-800'
-                          : 'bg-purple-50 text-purple-700'
-                      }`}
+                      className={`inline-block px-2.5 py-0.5 text-[10px] font-bold rounded-lg uppercase tracking-wider ${planTheme.pill}`}
                     >
                       {plan.name}
                     </span>
@@ -634,7 +910,7 @@ export default function MockTestPlansManagePage() {
 
                   {/* Price */}
                   <div>
-                    <div className="flex items-baseline gap-1 text-slate-900 font-extrabold">
+                    <div className="flex items-baseline gap-1 text-slate-900 font-bold">
                       <span className="text-2xl sm:text-3xl">
                         {isFree ? 'FREE' : `₹${plan.price}`}
                       </span>
@@ -654,11 +930,7 @@ export default function MockTestPlansManagePage() {
                       </div>
                     )}
 
-                    {plan.tagline && (
-                      <p className="text-xs text-slate-500 mt-1.5 font-medium leading-relaxed">
-                        {plan.tagline}
-                      </p>
-                    )}
+                    {renderTagline(plan.tagline, plan.tagline_color, planTheme)}
                   </div>
 
                   {/* Features Checklist */}
@@ -666,13 +938,7 @@ export default function MockTestPlansManagePage() {
                     {(plan.features || []).map((feat, idx) => (
                       <div key={idx} className="flex items-start gap-2 text-xs text-slate-700 font-medium">
                         <div
-                          className={`p-0.5 rounded-full mt-0.5 shrink-0 ${
-                            isFree
-                              ? 'bg-emerald-100 text-emerald-600'
-                              : isPopular
-                              ? 'bg-amber-100 text-amber-700'
-                              : 'bg-purple-100 text-purple-700'
-                          }`}
+                          className={`p-0.5 rounded-full mt-0.5 shrink-0 ${planTheme.check}`}
                         >
                           <Check size={10} className="stroke-[3]" />
                         </div>
@@ -685,13 +951,7 @@ export default function MockTestPlansManagePage() {
                 {/* Bottom CTA & Admin Controls */}
                 <div className="pt-5 space-y-2.5">
                   <div
-                    className={`w-full py-2 rounded-xl text-center text-xs font-bold text-white shadow-xs select-none ${
-                      isPopular
-                        ? 'bg-amber-600'
-                        : isFree
-                        ? 'bg-emerald-600'
-                        : 'bg-slate-900'
-                    }`}
+                    className={`w-full py-2 rounded-xl text-center text-xs font-bold text-white shadow-xs select-none transition-colors ${planTheme.button}`}
                   >
                     {plan.button_text || 'Select Plan'}
                   </div>
@@ -736,10 +996,10 @@ export default function MockTestPlansManagePage() {
 
       {/* Professional Plan Form Modal with Live Real-Time Card Preview */}
       {isFormOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto animate-in fade-in duration-150">
-          <div className="bg-white rounded-3xl border border-slate-200 max-w-4xl w-full p-5 sm:p-7 shadow-2xl my-auto space-y-6 max-h-[92vh] overflow-y-auto">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto no-scrollbar hide-scrollbar [&::-webkit-scrollbar]:hidden [scrollbar-width:none] animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl border border-slate-200 max-w-5xl w-full shadow-2xl my-auto flex flex-col max-h-[92vh] overflow-hidden">
+            {/* Fixed Modal Header */}
+            <div className="flex items-center justify-between border-b border-slate-100 p-5 sm:p-6 pb-4 shrink-0 bg-white z-20">
               <div>
                 <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                   <CreditCard className="text-[#2271b1]" size={20} />
@@ -758,8 +1018,10 @@ export default function MockTestPlansManagePage() {
               </button>
             </div>
 
-            {/* Modal Body: Left Inputs + Right Live Preview */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Scrollable Modal Body */}
+            <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-6 no-scrollbar hide-scrollbar [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
+              {/* Modal Body: Left Inputs + Right Live Preview */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {/* Left Column: Form Fields */}
               <form onSubmit={handleSavePlan} className="lg:col-span-7 space-y-4 text-xs">
                 {/* Plan Name & Slug */}
@@ -814,35 +1076,73 @@ export default function MockTestPlansManagePage() {
                   </div>
                 </div>
 
-                {/* Badge & Presets */}
-                <div className="space-y-1.5">
-                  <label className="font-semibold text-slate-800 flex items-center justify-between">
+                {/* Badge & Presets & Theme */}
+                <div className="space-y-2">
+                  <label className="font-semibold text-slate-800 flex items-center justify-between text-xs">
                     <span>Badge / Highlight Tag</span>
-                    <span className="text-[10px] text-slate-400">Presets below:</span>
+                    <span className="text-[10px] text-slate-400">Presets & Theme below:</span>
                   </label>
                   <input
                     type="text"
                     value={formData.badge}
                     onChange={(e) => handleFieldChange('badge', e.target.value)}
                     placeholder="e.g. MOST POPULAR, 100% FREE, BEST VALUE"
-                    className="w-full p-2.5 bg-white border border-slate-300 rounded-xl outline-none focus:border-[#2271b1]"
+                    className="w-full p-2.5 bg-white border border-slate-300 rounded-xl outline-none focus:border-[#2271b1] text-xs font-semibold"
                   />
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {['100% FREE', 'MOST POPULAR', 'BEST VALUE', 'LIMITED OFFER', 'RECOMMENDED'].map((b) => (
-                      <button
-                        key={b}
-                        type="button"
-                        onClick={() => handleFieldChange('badge', b)}
-                        className="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-semibold rounded-md transition-colors cursor-pointer"
-                      >
-                        + {b}
-                      </button>
-                    ))}
+                  {/* Preset Badges with Theme Colors */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {BADGE_PRESETS.map((preset) => {
+                      const t = THEMES[preset.theme];
+                      const isSelected =
+                        formData.badge === preset.label &&
+                        (formData.color_theme === preset.theme || !formData.color_theme);
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => applyBadgePreset(preset)}
+                          className={`px-2 py-1 text-[10px] font-black rounded-lg uppercase tracking-wider transition-all cursor-pointer border ${
+                            isSelected
+                              ? `${t.badge} shadow-xs ring-2 ring-offset-1 ring-slate-400 border-transparent`
+                              : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          + {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Explicit Border & Badge Color Swatch Picker */}
+                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold text-slate-600">Border & Badge Color:</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {Object.values(THEMES).map((t) => {
+                        const activeT = resolvePlanTheme(formData);
+                        const isChosen = (formData.color_theme || activeT.id) === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => handleFieldChange('color_theme', t.id)}
+                            title={t.name}
+                            className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all cursor-pointer ${
+                              isChosen
+                                ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                                : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            <span className={`w-2.5 h-2.5 rounded-full ${t.swatchBg}`} />
+                            <span>{t.id.toUpperCase()}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 
-                {/* Price, Original Price & Validity */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* Price & Original Price */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <label className="font-semibold text-slate-800">
                       Price (₹) <span className="text-rose-500">*</span>
@@ -866,7 +1166,7 @@ export default function MockTestPlansManagePage() {
                   </div>
 
                   <div className="space-y-1">
-                    <label className="font-semibold text-slate-800">Original Price (₹)</label>
+                    <label className="font-semibold text-slate-800">Original Price / MRP (₹)</label>
                     <input
                       type="number"
                       min="0"
@@ -876,64 +1176,140 @@ export default function MockTestPlansManagePage() {
                       className="w-full p-2.5 bg-white border border-slate-300 rounded-xl outline-none focus:border-[#2271b1]"
                     />
                   </div>
+                </div>
 
-                  <div className="space-y-1">
-                    <label className="font-semibold text-slate-800">
-                      Validity <span className="text-rose-500">*</span>
+                {/* Expiration Tenure ("Expire Tenure") Section */}
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="font-bold text-slate-900 flex items-center gap-1.5 text-xs">
+                      <Clock size={14} className="text-[#2271b1]" />
+                      <span>Expiration Tenure ("Expire Tenure")</span>
+                      <span className="text-rose-500">*</span>
                     </label>
-                    <input
-                      ref={validityRef}
-                      type="text"
-                      value={formData.validity}
-                      onChange={(e) => handleFieldChange('validity', e.target.value)}
-                      placeholder="1 Year, 6 Months"
-                      className={`w-full p-2.5 bg-white border rounded-xl outline-none transition-all ${
-                        formErrors.validity
-                          ? 'border-rose-500 bg-rose-50/20 ring-2 ring-rose-200'
-                          : 'border-slate-300 focus:border-[#2271b1]'
-                      }`}
-                    />
-                    {formErrors.validity && (
-                      <p className="text-[11px] text-rose-600 font-semibold">{formErrors.validity}</p>
-                    )}
+                    <span className="text-[11px] text-slate-500 font-medium">
+                      Select duration or presets
+                    </span>
+                  </div>
+
+                  {/* Quick Preset Buttons */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {TENURE_PRESETS.map((p) => {
+                      const isSelected =
+                        formData.duration_unit === p.unit &&
+                        (p.unit === 'lifetime' || formData.duration_value === p.value);
+                      return (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => applyTenurePreset(p.value, p.unit)}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#2271b1] text-white shadow-xs'
+                              : 'bg-white hover:bg-slate-200 text-slate-700 border border-slate-200'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Custom Number + Unit Controls */}
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600">Duration Value</label>
+                      <input
+                        type="number"
+                        min="1"
+                        disabled={formData.duration_unit === 'lifetime'}
+                        value={formData.duration_unit === 'lifetime' ? 1 : formData.duration_value}
+                        onChange={(e) => handleDurationChange(Math.max(1, Number(e.target.value)), formData.duration_unit)}
+                        placeholder="1"
+                        className="w-full p-2 bg-white border border-slate-300 rounded-xl text-xs font-bold outline-none focus:border-[#2271b1] disabled:bg-slate-100 disabled:text-slate-400"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600">Duration Unit</label>
+                      <select
+                        value={formData.duration_unit}
+                        onChange={(e) => handleDurationChange(formData.duration_value, e.target.value)}
+                        className="w-full p-2 bg-white border border-slate-300 rounded-xl text-xs font-bold outline-none focus:border-[#2271b1] cursor-pointer"
+                      >
+                        <option value="days">Days</option>
+                        <option value="months">Months</option>
+                        <option value="years">Years</option>
+                        <option value="lifetime">Lifetime (No Expiry)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Live Tenure Summary & Advanced Label Override */}
+                  <div className="pt-2 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div className="text-slate-600 font-medium flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                      <span>Active Expiry:</span>
+                      <span className="font-bold text-slate-900 bg-white px-2 py-0.5 rounded border border-slate-200">
+                        {formData.validity || '1 Year'}
+                      </span>
+                      <span className="text-slate-400 text-[11px]">
+                        ({formData.validity_days} days)
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        ref={validityRef}
+                        type="text"
+                        value={formData.validity}
+                        onChange={(e) => handleFieldChange('validity', e.target.value)}
+                        placeholder="Custom label e.g. 1 Year"
+                        className="p-1 px-2 text-[11px] bg-white border border-slate-200 rounded-lg outline-none focus:border-[#2271b1] w-36 font-semibold"
+                        title="Display label on cards and checkout"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                {/* Validity in Days & Order */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="font-semibold text-slate-800">Validity in Days</label>
-                    <input
-                      type="number"
-                      value={formData.validity_days}
-                      onChange={(e) => handleFieldChange('validity_days', Number(e.target.value))}
-                      placeholder="365"
-                      className="w-full p-2.5 bg-white border border-slate-300 rounded-xl outline-none focus:border-[#2271b1]"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="font-semibold text-slate-800">Display Order</label>
-                    <input
-                      type="number"
-                      value={formData.order}
-                      onChange={(e) => handleFieldChange('order', Number(e.target.value))}
-                      placeholder="0"
-                      className="w-full p-2.5 bg-white border border-slate-300 rounded-xl outline-none focus:border-[#2271b1]"
-                    />
-                  </div>
-                </div>
-
-                {/* Tagline */}
+                {/* Display Order */}
                 <div className="space-y-1">
-                  <label className="font-semibold text-slate-800">Tagline Description</label>
+                  <label className="font-semibold text-slate-800">Display Order</label>
+                  <input
+                    type="number"
+                    value={formData.order}
+                    onChange={(e) => handleFieldChange('order', Number(e.target.value))}
+                    placeholder="0"
+                    className="w-full p-2.5 bg-white border border-slate-300 rounded-xl outline-none focus:border-[#2271b1]"
+                  />
+                </div>
+
+                {/* Tagline & Tagline Style */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="font-semibold text-slate-800 text-xs">Tagline Description</label>
+                    <span className="text-[10px] text-slate-400">Under price</span>
+                  </div>
                   <input
                     type="text"
                     value={formData.tagline}
                     onChange={(e) => handleFieldChange('tagline', e.target.value)}
                     placeholder="Short summary under price (e.g. Full 1 year access to all mock tests)"
-                    className="w-full p-2.5 bg-white border border-slate-300 rounded-xl outline-none focus:border-[#2271b1]"
+                    className="w-full p-2.5 bg-white border border-slate-300 rounded-xl outline-none focus:border-[#2271b1] text-xs"
                   />
+                  {/* Tagline Style / Color selector */}
+                  <div className="flex items-center gap-2 pt-1">
+                    <span className="text-[11px] font-bold text-slate-600">Tagline Style:</span>
+                    <select
+                      value={formData.tagline_color || 'theme_box'}
+                      onChange={(e) => handleFieldChange('tagline_color', e.target.value)}
+                      className="text-xs p-1.5 bg-white border border-slate-300 rounded-lg outline-none font-semibold text-slate-700"
+                    >
+                      <option value="theme_box">Themed Accent Box (Highlighted)</option>
+                      <option value="theme_text">Themed Bold Text</option>
+                      <option value="slate_dark">Dark Charcoal Text</option>
+                      <option value="slate_muted">Muted Slate Text</option>
+                    </select>
+                  </div>
                 </div>
 
                 {/* Features Checklist */}
@@ -953,7 +1329,7 @@ export default function MockTestPlansManagePage() {
                     </button>
                   </div>
 
-                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1 no-scrollbar hide-scrollbar [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
                     {formData.features.map((feat, idx) => (
                       <div key={idx} className="flex items-center gap-2">
                         <span className="text-[11px] font-bold text-slate-400 w-4">{idx + 1}.</span>
@@ -1026,140 +1402,112 @@ export default function MockTestPlansManagePage() {
                 </div>
 
                 {/* Live Card */}
-                <div
-                  className={`rounded-3xl border-2 p-5 flex flex-col justify-between relative transition-all duration-300 shadow-md bg-white ${
-                    formData.is_popular
-                      ? 'border-amber-400 ring-4 ring-amber-400/15'
-                      : formData.is_free || Number(formData.price) === 0
-                      ? 'border-emerald-400 ring-2 ring-emerald-400/10'
-                      : 'border-purple-500 ring-2 ring-purple-500/10'
-                  }`}
-                >
-                  {/* Top Badge */}
-                  {formData.badge && (
-                    <span
-                      className={`absolute -top-3 right-6 px-3.5 py-0.5 text-[10px] font-black rounded-full uppercase tracking-wider shadow-xs ${
-                        formData.is_popular
-                          ? 'bg-amber-500 text-white'
-                          : formData.is_free || Number(formData.price) === 0
-                          ? 'bg-emerald-500 text-white'
-                          : 'bg-purple-600 text-white'
-                      }`}
+                {(() => {
+                  const previewTheme = resolvePlanTheme(formData);
+                  return (
+                    <div
+                      className={`rounded-3xl border-2 p-5 flex flex-col justify-between relative transition-all duration-300 shadow-md bg-white ${previewTheme.border}`}
                     >
-                      {formData.badge}
-                    </span>
-                  )}
-
-                  <div className="space-y-3">
-                    {/* Plan Name Pill */}
-                    <span
-                      className={`inline-block px-2.5 py-0.5 text-[10px] font-bold rounded-lg uppercase tracking-wider ${
-                        formData.is_free || Number(formData.price) === 0
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : formData.is_popular
-                          ? 'bg-amber-50 text-amber-800'
-                          : 'bg-purple-50 text-purple-700'
-                      }`}
-                    >
-                      {formData.name || 'Plan Name'}
-                    </span>
-
-                    {/* Price */}
-                    <div>
-                      <div className="flex items-baseline gap-1 text-slate-900 font-extrabold">
-                        <span className="text-3xl">
-                          {formData.is_free || Number(formData.price) === 0 ? 'FREE' : `₹${formData.price || 0}`}
+                      {/* Top Badge */}
+                      {formData.badge && (
+                        <span
+                          className={`absolute -top-3 right-6 px-3.5 py-0.5 text-[10px] font-black rounded-full uppercase tracking-wider shadow-xs ${previewTheme.badge}`}
+                        >
+                          {formData.badge}
                         </span>
-                        <span className="text-xs font-semibold text-slate-500">
-                          / {formData.validity || '1 Year'}
+                      )}
+
+                      <div className="space-y-3">
+                        {/* Plan Name Pill */}
+                        <span
+                          className={`inline-block px-2.5 py-0.5 text-[10px] font-bold rounded-lg uppercase tracking-wider ${previewTheme.pill}`}
+                        >
+                          {formData.name || 'Plan Name'}
                         </span>
+
+                        {/* Price */}
+                        <div>
+                          <div className="flex items-baseline gap-1 text-slate-900 font-bold">
+                            <span className="text-3xl">
+                              {formData.is_free || Number(formData.price) === 0 ? 'FREE' : `₹${formData.price || 0}`}
+                            </span>
+                            <span className="text-xs font-semibold text-slate-500">
+                              / {formData.validity || '1 Year'}
+                            </span>
+                          </div>
+
+                          {discountPercent > 0 && (
+                            <div className="flex items-center gap-1.5 text-xs mt-0.5">
+                              <span className="text-slate-400 line-through text-[11px]">
+                                ₹{formData.original_price}
+                              </span>
+                              <span className="px-1.5 py-0.2 bg-emerald-50 text-emerald-700 rounded font-bold text-[9px]">
+                                SAVE {discountPercent}%
+                              </span>
+                            </div>
+                          )}
+
+                          {renderTagline(formData.tagline, formData.tagline_color, previewTheme)}
+                        </div>
+
+                        {/* Features Checklist */}
+                        <div className="space-y-2 pt-2.5 border-t border-slate-100">
+                          {formData.features.filter((f) => f && f.trim()).length === 0 ? (
+                            <p className="text-[11px] text-slate-400 italic">No features added yet</p>
+                          ) : (
+                            formData.features
+                              .filter((f) => f && f.trim())
+                              .map((feat, idx) => (
+                                <div key={idx} className="flex items-start gap-2 text-[11px] text-slate-700 font-medium">
+                                  <div
+                                    className={`p-0.5 rounded-full mt-0.5 shrink-0 ${previewTheme.check}`}
+                                  >
+                                    <Check size={10} className="stroke-[3]" />
+                                  </div>
+                                  <span className="leading-tight">{feat}</span>
+                                </div>
+                              ))
+                          )}
+                        </div>
                       </div>
 
-                      {discountPercent > 0 && (
-                        <div className="flex items-center gap-1.5 text-xs mt-0.5">
-                          <span className="text-slate-400 line-through text-[11px]">
-                            ₹{formData.original_price}
-                          </span>
-                          <span className="px-1.5 py-0.2 bg-emerald-50 text-emerald-700 rounded font-bold text-[9px]">
-                            SAVE {discountPercent}%
-                          </span>
+                      {/* Button */}
+                      <div className="pt-4">
+                        <div
+                          className={`w-full py-2 rounded-xl text-center text-xs font-bold text-white shadow-xs select-none transition-colors ${previewTheme.button}`}
+                        >
+                          {formData.button_text || 'Select Plan'}
                         </div>
-                      )}
-
-                      {formData.tagline && (
-                        <p className="text-[11px] text-slate-500 mt-1.5 font-medium leading-relaxed">
-                          {formData.tagline}
-                        </p>
-                      )}
+                      </div>
                     </div>
-
-                    {/* Features Checklist */}
-                    <div className="space-y-2 pt-2.5 border-t border-slate-100">
-                      {formData.features.filter((f) => f && f.trim()).length === 0 ? (
-                        <p className="text-[11px] text-slate-400 italic">No features added yet</p>
-                      ) : (
-                        formData.features
-                          .filter((f) => f && f.trim())
-                          .map((feat, idx) => (
-                            <div key={idx} className="flex items-start gap-2 text-[11px] text-slate-700 font-medium">
-                              <div
-                                className={`p-0.5 rounded-full mt-0.5 shrink-0 ${
-                                  formData.is_free || Number(formData.price) === 0
-                                    ? 'bg-emerald-100 text-emerald-600'
-                                    : formData.is_popular
-                                    ? 'bg-amber-100 text-amber-700'
-                                    : 'bg-purple-100 text-purple-700'
-                                }`}
-                              >
-                                <Check size={10} className="stroke-[3]" />
-                              </div>
-                              <span className="leading-tight">{feat}</span>
-                            </div>
-                          ))
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Button */}
-                  <div className="pt-4">
-                    <div
-                      className={`w-full py-2 rounded-xl text-center text-xs font-bold text-white shadow-xs ${
-                        formData.is_popular
-                          ? 'bg-amber-600'
-                          : formData.is_free || Number(formData.price) === 0
-                          ? 'bg-emerald-600'
-                          : 'bg-slate-900'
-                      }`}
-                    >
-                      {formData.button_text || 'Select Plan'}
-                    </div>
-                  </div>
-                </div>
+                  );
+                })()}
               </div>
             </div>
+          </div>
 
-            {/* Modal Footer Actions */}
-            <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setIsFormOpen(false)}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSavePlan}
-                disabled={saving}
-                className="px-6 py-2 bg-[#2271b1] hover:bg-[#135e96] disabled:opacity-50 text-white font-bold rounded-xl text-xs transition-all shadow-xs flex items-center gap-2 cursor-pointer"
-              >
-                {saving && <Loader2 size={14} className="animate-spin" />}
-                <span>{editingPlan ? 'Update Plan' : 'Save Plan to Pool'}</span>
-              </button>
-            </div>
+          {/* Fixed Modal Footer Actions */}
+          <div className="flex items-center justify-end gap-2.5 p-4 sm:p-5 border-t border-slate-100 shrink-0 bg-white z-20">
+            <button
+              type="button"
+              onClick={() => setIsFormOpen(false)}
+              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleSavePlan}
+              disabled={saving}
+              className="px-6 py-2 bg-[#2271b1] hover:bg-[#135e96] disabled:opacity-50 text-white font-bold rounded-xl text-xs transition-all shadow-xs flex items-center gap-2 cursor-pointer"
+            >
+              {saving && <Loader2 size={14} className="animate-spin" />}
+              <span>{editingPlan ? 'Update Plan' : 'Save Plan to Pool'}</span>
+            </button>
           </div>
         </div>
-      )}
+      </div>
+    )}
 
       {/* Delete Confirmation Modal */}
       <DeleteConfirmModal

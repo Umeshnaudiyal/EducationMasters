@@ -17,6 +17,8 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import DepartmentLink from '@/components/DepartmentLink';
+import DynamicAdSlot from '@/components/DynamicAdSlot';
+import SidebarTopSquareAd from '@/components/SidebarTopSquareAd';
 
 const LIMIT = 12;
 
@@ -111,7 +113,7 @@ export default function DepartmentJobsPage({ deptSlug }) {
 
         // Fetch jobs for this department
         const jobsRes = await fetch(
-          `${API_BASE}/jobs?department=${encodeURIComponent(deptSlug)}&page=${page}&limit=${LIMIT}`
+          `${API_BASE}/jobs?department=${encodeURIComponent(deptSlug)}&status=publish&page=${page}&limit=${LIMIT}`
         );
         const jobsJson = await jobsRes.json();
         if (jobsJson.success && Array.isArray(jobsJson.data)) {
@@ -202,38 +204,33 @@ export default function DepartmentJobsPage({ deptSlug }) {
           {/* ================= LEFT SKYSCRAPER AD CONTAINER ================= */}
           {showLeftAd && (
             <aside className="hidden xl:block xl:col-span-2 sticky top-20 self-start z-10">
-              <div className="w-[160px] mx-auto bg-slate-900 text-white rounded overflow-hidden shadow-sm relative group">
-                <button
-                  onClick={() => setShowLeftAd(false)}
-                  className="absolute top-1 right-1 text-slate-400 hover:text-white z-10 bg-black/40 p-0.5 rounded cursor-pointer"
-                  title="Close Ad"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-                <div className="p-3 text-center border-b border-slate-800">
-                  <span className="text-[10px] uppercase font-bold tracking-widest text-emerald-400">
-                    Sponsored Ad
-                  </span>
-                </div>
-                <div className="p-4 space-y-3 text-center">
-                  <p className="text-xs font-semibold leading-snug text-slate-100">
-                    Latest {deptName} Exam &amp; Career Updates 2026
-                  </p>
-                  <div className="w-full h-44 bg-gradient-to-b from-blue-950 to-slate-900 rounded flex items-center justify-center border border-blue-900/50 p-2">
-                    <span className="text-[11px] text-blue-200 font-medium leading-tight">
-                      100% Verified {deptName} Job Alerts
+              <DynamicAdSlot slotKey="department_jobs_left_skyscraper" dimensions="160 x 400" minHeight="400px" className="w-[160px] h-[400px] mx-auto">
+                <div className="w-[160px] h-[400px] mx-auto bg-slate-900 text-white rounded overflow-hidden shadow-sm relative group flex flex-col justify-between">
+                  <div className="p-2.5 text-center border-b border-slate-800">
+                    <span className="text-[10px] uppercase font-bold tracking-widest text-emerald-400">
+                      Sponsored Ad
                     </span>
                   </div>
-                  <a
-                    href="https://educationmasters.in"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="block bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs py-2 px-2 rounded transition"
-                  >
-                    Explore Updates
-                  </a>
+                  <div className="p-3 flex-1 flex flex-col justify-between text-center">
+                    <p className="text-xs font-semibold leading-snug text-slate-100">
+                      Latest {deptName} Exam &amp; Career Updates 2026
+                    </p>
+                    <div className="w-full flex-1 my-3 bg-gradient-to-b from-blue-950 to-slate-900 rounded flex items-center justify-center border border-blue-900/50 p-2.5">
+                      <span className="text-[11px] text-blue-200 font-medium leading-tight">
+                        100% Verified {deptName} Job Alerts
+                      </span>
+                    </div>
+                    <a
+                      href="https://educationmasters.in"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs py-2 px-2 rounded transition"
+                    >
+                      Explore Updates
+                    </a>
+                  </div>
                 </div>
-              </div>
+              </DynamicAdSlot>
             </aside>
           )}
 
@@ -325,6 +322,7 @@ export default function DepartmentJobsPage({ deptSlug }) {
                         <img
                           src={mediaUrl}
                           alt={job.title}
+                          title={job.title}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           onError={(e) => {
                             if (!e.currentTarget.dataset.fallback) {
@@ -338,41 +336,55 @@ export default function DepartmentJobsPage({ deptSlug }) {
                       {/* Right Details */}
                       <div className="flex-1 min-w-0 flex flex-col justify-between">
                         <div>
-                          <Link href={`/job/${job.slug || job._id}`}>
-                            <h2 className="text-base sm:text-lg font-bold text-slate-900 group-hover:text-blue-600 transition-colors leading-snug">
+                          <Link href={`/job/${job.slug || job._id}`} title={job.title}>
+                            <h2 className="text-base sm:text-lg font-bold text-slate-900 group-hover:text-blue-600 transition-colors leading-snug" title={job.title}>
                               {job.title}
                             </h2>
                           </Link>
 
                           {/* Meta Information Line */}
-                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-500 font-medium mt-1">
-                            <span>
+                          <div className="flex items-center flex-nowrap sm:flex-wrap gap-x-1.5 sm:gap-x-2 text-[11px] sm:text-sm text-slate-500 sm:text-slate-600 font-semibold mt-1.5 overflow-hidden whitespace-nowrap">
+                            <span className="shrink-0 truncate max-w-[110px] sm:max-w-none">
                               By{' '}
                               <Link
                                 href={`/author/${job.author?.nicename || job.author?.name || 'admin'}`}
-                                className="text-slate-700 font-medium hover:text-blue-600 hover:underline"
+                                className="text-slate-800 font-bold hover:text-blue-600 hover:underline"
+                                title={authorName}
                               >
                                 {authorName}
                               </Link>
                             </span>
-                            <span>|</span>
-                            <DepartmentLink job={job} fallbackText={deptName} fallbackHref={`/department/${deptSlug}/jobs`} />
-                            <span>|</span>
-                            <span>{publishDateStr}</span>
-                            <span>|</span>
-                            <span>{locationName}</span>
+                            <span className="hidden sm:inline text-slate-400 font-bold select-none">|</span>
+                            <div className="hidden sm:inline-flex">
+                              <DepartmentLink job={job} fallbackText={deptName} fallbackHref={`/department/${deptSlug}/jobs`} className="text-slate-800 font-bold hover:text-blue-600 hover:underline transition-colors" />
+                            </div>
+                            <span className="text-slate-400 font-bold select-none shrink-0">|</span>
+                            <span className="shrink-0 text-slate-700 font-semibold">{publishDateStr}</span>
+                            <span className="text-slate-400 font-bold select-none shrink-0">|</span>
+                            <span className="shrink-0 text-slate-800 font-bold truncate max-w-[120px] sm:max-w-none">{locationName}</span>
                           </div>
 
                           {/* Excerpt Snippet */}
-                          <p className="text-xs sm:text-sm text-slate-600 mt-2.5 line-clamp-2 leading-relaxed">
+                          <p className="text-xs sm:text-sm text-slate-700 font-medium mt-2.5 line-clamp-2 leading-relaxed">
                             {excerpt} ...
                           </p>
                         </div>
 
                         {/* Bottom Last Date Line */}
-                        <div className="mt-3 text-xs text-slate-700 font-medium">
-                          <span>Last Date: </span>
-                          <span className="font-semibold text-slate-900">{lastDateStr}</span>
+                        <div className="mt-3 text-xs sm:text-sm text-slate-800 font-semibold flex items-center justify-between gap-2">
+                          <div className="shrink-0">
+                            <span>Last Date: </span>
+                            <span className="font-bold text-slate-950 text-xs sm:text-sm">{lastDateStr}</span>
+                          </div>
+                          <div className="sm:hidden min-w-0 max-w-[55%] text-right truncate">
+                            <DepartmentLink
+                              job={job}
+                              fallbackText={deptName}
+                              fallbackHref={`/department/${deptSlug}/jobs`}
+                              style={{ maxWidth: '100%' }}
+                              className="text-slate-600 hover:text-blue-600 hover:underline transition-colors truncate block text-xs font-medium"
+                            />
+                          </div>
                         </div>
                       </div>
                     </article>
@@ -412,7 +424,10 @@ export default function DepartmentJobsPage({ deptSlug }) {
           </section>
 
           {/* ================= RIGHT SIDEBAR WIDGET ================= */}
-          <aside className="col-span-1 lg:col-span-4 xl:col-span-3 lg:sticky lg:top-20 self-start z-10 space-y-4 max-h-none lg:max-h-[calc(100vh-5.5rem)] overflow-visible lg:overflow-y-auto mt-6 lg:mt-0">
+          <aside className="col-span-1 lg:col-span-4 xl:col-span-3 lg:sticky lg:top-20 self-start z-10 space-y-4 mt-6 lg:mt-0">
+            {/* Top Right Square Ad Space */}
+            <SidebarTopSquareAd />
+
             <div className="bg-[#f8f9fa] border border-slate-200 rounded-lg p-3.5 shadow-2xs">
 
               {/* Tab Header - 2 Equal 50% Tabs */}
@@ -474,6 +489,7 @@ export default function DepartmentJobsPage({ deptSlug }) {
                             <img
                               src={job.image}
                               alt={job.title}
+                          title={job.title}
                               className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                               onError={(e) => {
                                 if (!e.currentTarget.dataset.fallback) {

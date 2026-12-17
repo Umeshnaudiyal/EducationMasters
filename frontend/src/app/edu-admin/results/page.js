@@ -23,7 +23,7 @@ import { toast } from '@/context/ToastContext';
 import { BACKEND_URL } from '@/utils/api';
 
 export default function ResultsAdminPage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const isAuthor = session?.user?.role === 'author' || session?.user?.role === 'writer';
   const authorId = session?.user?.id;
 
@@ -129,8 +129,9 @@ export default function ResultsAdminPage() {
   };
 
   useEffect(() => {
+    if (sessionStatus === 'loading') return;
     fetchResults();
-  }, [page, statusTab, isAuthor, authorId]);
+  }, [page, statusTab, isAuthor, authorId, session, sessionStatus]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -438,7 +439,7 @@ export default function ResultsAdminPage() {
                         <span>•</span>
                         <span className="text-slate-600 truncate max-w-[140px]">{deptName}</span>
                         <span>•</span>
-                        <span>{item.created_at ? formatTimeAgo(item.created_at) : 'Recent'}</span>
+                        <span>{formatTimeAgo(item.createdAt || item.created_at)}</span>
                       </div>
                     </div>
                   </div>
@@ -602,16 +603,12 @@ export default function ResultsAdminPage() {
                             </Link>
                             <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
                               <span>
-                                Posted: {item.created_at ? formatTimeAgo(item.created_at) : '1 month ago'}
+                                Posted: {formatTimeAgo(item.createdAt || item.created_at)}
                               </span>
                               <span>|</span>
                               <span>
                                 Edited:{' '}
-                                {item.updated_at
-                                  ? formatDate(item.updated_at)
-                                  : item.created_at
-                                  ? formatDate(item.created_at)
-                                  : 'Recently'}
+                                {formatDate(item.updatedAt || item.updated_at || item.createdAt || item.created_at)}
                               </span>
                             </div>
                           </div>
@@ -639,7 +636,7 @@ export default function ResultsAdminPage() {
                         <div className="relative inline-flex items-center">
                           <select
                             value={normalizedStatus}
-                            disabled={updatingId === item._id}
+                            disabled={updatingId === item._id || isAuthor}
                             onChange={(e) =>
                               handleStatusChange(item._id, e.target.value, item.title)
                             }
@@ -651,12 +648,16 @@ export default function ResultsAdminPage() {
                                 : isTrash
                                 ? 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100/80 focus:ring-1 focus:ring-rose-400'
                                 : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200/80 focus:ring-1 focus:ring-slate-400'
-                            } ${updatingId === item._id ? 'opacity-50 pointer-events-none' : ''}`}
+                            } ${updatingId === item._id ? 'opacity-50 pointer-events-none' : ''} ${
+                              isAuthor ? 'cursor-default' : ''
+                            }`}
                           >
-                            {!isAuthor && <option value="publish">Published</option>}
+                            <option value="publish" disabled={isAuthor}>
+                              Published
+                            </option>
                             <option value="pending">Pending</option>
                             <option value="draft">Draft</option>
-                            <option value="trash">Trash</option>
+                            {!isAuthor && <option value="trash">Trash</option>}
                           </select>
                           {updatingId === item._id ? (
                             <span className="absolute right-2 w-3 h-3 border-2 border-slate-400 border-t-blue-600 rounded-full animate-spin pointer-events-none" />

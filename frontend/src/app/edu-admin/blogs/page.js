@@ -23,7 +23,7 @@ import { toast } from '@/context/ToastContext';
 import { BACKEND_URL } from '@/utils/api';
 
 export default function BlogsAdminPage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const isAuthor = session?.user?.role === 'author' || session?.user?.role === 'writer';
   const authorId = session?.user?.id;
 
@@ -33,7 +33,13 @@ export default function BlogsAdminPage() {
   const [pages, setPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [statusTab, setStatusTab] = useState('all');
+  const [statusTab, setStatusTab] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('status') || 'all';
+    }
+    return 'all';
+  });
   const [selectedCategory, setSelectedCategory] = useState('');
   const [updatingId, setUpdatingId] = useState(null);
   const [deleteModal, setDeleteModal] = useState({
@@ -43,11 +49,11 @@ export default function BlogsAdminPage() {
     isLoading: false,
   });
   const [statusCounts, setStatusCounts] = useState({
-    all: 2905,
-    draft: 138,
-    published: 2569,
-    pending: 93,
-    trash: 105,
+    all: 0,
+    draft: 0,
+    published: 0,
+    pending: 0,
+    trash: 0,
   });
 
   const showToast = (message, type = 'success') => {
@@ -128,8 +134,9 @@ export default function BlogsAdminPage() {
   };
 
   useEffect(() => {
+    if (sessionStatus === 'loading') return;
     fetchBlogs();
-  }, [page, statusTab, isAuthor, authorId]);
+  }, [page, statusTab, isAuthor, authorId, session, sessionStatus]);
 
   const handleFilterSubmit = (e) => {
     e.preventDefault();
@@ -214,11 +221,11 @@ export default function BlogsAdminPage() {
   };
 
   const tabs = [
-    { key: 'all', label: 'All', count: statusCounts.all || 2905 },
-    { key: 'draft', label: 'Drafts', count: statusCounts.draft || 138 },
-    { key: 'published', label: 'Published', count: statusCounts.published || 2569 },
-    { key: 'pending', label: 'Pending', count: statusCounts.pending || 93 },
-    { key: 'trash', label: 'Trashed', count: statusCounts.trash || 105 },
+    { key: 'all', label: 'All', count: statusCounts.all ?? total },
+    { key: 'draft', label: 'Drafts', count: statusCounts.draft ?? 0 },
+    { key: 'published', label: 'Published', count: statusCounts.published ?? 0 },
+    { key: 'pending', label: 'Pending', count: statusCounts.pending ?? 0 },
+    { key: 'trash', label: 'Trashed', count: statusCounts.trash ?? 0 },
   ];
 
   const formatDate = (dateStr) => {
@@ -254,6 +261,13 @@ export default function BlogsAdminPage() {
                 onClick={() => {
                   setStatusTab(tab.key);
                   setPage(1);
+                  if (typeof window !== 'undefined') {
+                    const newUrl =
+                      tab.key === 'all'
+                        ? '/edu-admin/blogs'
+                        : `/edu-admin/blogs?status=${tab.key}`;
+                    window.history.pushState(null, '', newUrl);
+                  }
                 }}
                 className={`hover:text-[#2271b1] transition-colors flex items-center gap-1 ${
                   statusTab === tab.key ? 'text-[#2271b1] font-semibold' : 'text-slate-600'
@@ -550,7 +564,7 @@ export default function BlogsAdminPage() {
                             <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-1.5">
                               <span>Posted: {formatTimeAgo(b.created_at || b.createdAt)}</span>
                               <span>|</span>
-                              <span>Edited: {formatDate(b.updatedAt || b.updated_at || b.created_at)}</span>
+                              <span>Edited: {formatDate(b.updatedAt || b.updated_at || b.createdAt || b.created_at)}</span>
                               {b.state?.name && (
                                 <>
                                   <span>|</span>
@@ -585,7 +599,7 @@ export default function BlogsAdminPage() {
                                 ? 'trash'
                                 : 'draft'
                             }
-                            disabled={updatingId === b._id}
+                            disabled={updatingId === b._id || isAuthor}
                             onChange={(e) =>
                               handleStatusChange(b._id, e.target.value, b.title)
                             }
@@ -597,12 +611,16 @@ export default function BlogsAdminPage() {
                                 : b.status === 'trash'
                                 ? 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100/80 focus:ring-1 focus:ring-rose-400'
                                 : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200/80 focus:ring-1 focus:ring-slate-400'
-                            } ${updatingId === b._id ? 'opacity-50 pointer-events-none' : ''}`}
+                            } ${updatingId === b._id ? 'opacity-50 pointer-events-none' : ''} ${
+                              isAuthor ? 'cursor-default' : ''
+                            }`}
                           >
-                            {!isAuthor && <option value="publish">Published</option>}
+                            <option value="publish" disabled={isAuthor}>
+                              Published
+                            </option>
                             <option value="pending">Pending</option>
                             <option value="draft">Draft</option>
-                            <option value="trash">Trash</option>
+                            {!isAuthor && <option value="trash">Trash</option>}
                           </select>
                           {updatingId === b._id ? (
                             <span className="absolute right-1.5 w-3 h-3 border-2 border-slate-400 border-t-blue-600 rounded-full animate-spin pointer-events-none" />

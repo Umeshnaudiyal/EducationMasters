@@ -2,11 +2,11 @@ import { Suspense } from 'react';
 import DepartmentsPage from '@/components/DepartmentsPage';
 
 export const metadata = {
-  title: 'All Government Departments - Latest Vacancies, Recruitment & Exam Notifications | Education Masters',
+  title: 'All Government Departments - Latest Vacancies, Recruitment & Exam Notifications',
   description: 'Explore all central and state government departments, public service commissions, defence wings, and banking recruitment boards across India on Education Masters.',
   keywords: 'government departments, ssc, upsc, railway recruitment, defence jobs, bank vacancies, state psc, govt vacancies 2026',
   openGraph: {
-    title: 'All Government Departments - Latest Vacancies, Recruitment & Exam Notifications | Education Masters',
+    title: 'All Government Departments - Latest Vacancies, Recruitment & Exam Notifications',
     description: 'Explore all central and state government departments, public service commissions, defence wings, and banking recruitment boards across India.',
     url: 'https://educationmasters.in/departments/',
     siteName: 'Education Masters',

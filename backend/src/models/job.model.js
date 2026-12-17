@@ -68,11 +68,44 @@ const jobSchema = new mongoose.Schema(
     },
     total_posts: String,
     eligibility: String,
+    qualification: String,
+    application_fee: mongoose.Schema.Types.Mixed,
+    pay_scale: mongoose.Schema.Types.Mixed,
+    salary: mongoose.Schema.Types.Mixed,
     links: {
       site_url: String,
       down_url: String,
     },
     description: String,
+    layout_version: { type: Number, default: 1, index: true },
+    body_section_1: { type: String, default: '' },
+    body_section_2: { type: String, default: '' },
+    custom_overview_rows: [
+      {
+        label: { type: String, trim: true, default: '' },
+        value: { type: String, trim: true, default: '' },
+        url: { type: String, trim: true, default: '' },
+      },
+    ],
+    cta_links: [
+      {
+        label: { type: String, trim: true, default: '' },
+        url: { type: String, trim: true, default: '' },
+        open_in_new_tab: { type: Boolean, default: true },
+      },
+    ],
+    mock_test_directories: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'MockTestSeries',
+      },
+    ],
+    faqs: [
+      {
+        question: { type: String, default: '' },
+        answer: { type: String, default: '' },
+      },
+    ],
     
     admitCardNotification: {
       title: String,

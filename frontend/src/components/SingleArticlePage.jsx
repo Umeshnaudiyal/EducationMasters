@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, usePathname, notFound } from 'next/navigation';
 import Link from 'next/link';
 import Header from '@/components/Header';
@@ -8,17 +8,24 @@ import Footer from '@/components/Footer';
 import LiveTicker from '@/components/LiveTicker';
 import {
   Calendar, User, Share2, Copy, Bookmark,
-  ExternalLink, Download, ChevronRight, ChevronDown, X,
+  ExternalLink, Download, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, X,
   Send, MessageSquare, Check, Award, Globe,
   Building, Clock, FileText, HelpCircle, CheckCircle2,
-  Share, BookmarkCheck, Mail, Phone
+  Share, BookmarkCheck, Mail, Phone, List, Trophy
 } from 'lucide-react';
 import StateLink, { isPlaceholderString } from '@/components/StateLink';
 import DepartmentLink from '@/components/DepartmentLink';
 import InternalLinkModal, { isInternalLink } from '@/components/InternalLinkModal';
+import {
+  isDailyPopupUnlocked,
+  syncDailyPopupWithServer,
+  markDailyPopupUnlocked,
+} from '@/utils/dailyPopupTracker';
 import { getImageUrl } from '@/utils/image';
 import authorsData from '@/utils/authorsData.json';
 import { API_BASE } from '@/utils/api';
+import DynamicAdSlot from '@/components/DynamicAdSlot';
+import SidebarTopSquareAd from '@/components/SidebarTopSquareAd';
 
 const findAuthorInCatalog = (identifier) => {
   if (!identifier) return null;
@@ -174,9 +181,103 @@ const cleanHTML = (contentStr) => {
     .replace(/&amp;/g, '&')
     .replace(/&nbsp;/g, ' ')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
+    .replace(/&#39;/g, "'")
+    .replace(/&ldquo;|&#8220;/g, '“')
+    .replace(/&rdquo;|&#8221;/g, '”')
+    .replace(/&lsquo;|&#8216;/g, '‘')
+    .replace(/&rsquo;|&#8217;/g, '’');
 
   return str.trim();
+};
+
+// Wrap HTML tables in responsive card/scroll containers so they always fill full width cleanly
+const wrapArticleTablesHtml = (htmlStr) => {
+  if (!htmlStr || typeof htmlStr !== 'string') return '';
+  if (!/<table\b/i.test(htmlStr) || htmlStr.includes('article-table-wrap')) return htmlStr;
+  return htmlStr.replace(
+    /<table\b[^>]*>[\s\S]*?<\/table>/gi,
+    (tableHtml) =>
+      `<div class="article-table-wrap"><div class="article-table-scroll">${tableHtml}</div></div>`
+  );
+};
+
+// Strip tags & decode common entities to produce clean Table of Contents labels
+const decodeTocHeadingText = (str = '') =>
+  String(str)
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&#x27;/gi, "'")
+    .replace(/&ndash;/gi, '–')
+    .replace(/&mdash;/gi, '—')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+// Extract H2 headings and inject unique anchor IDs for blog Table of Contents navigation
+const buildBlogTocData = (htmlStr) => {
+  if (!htmlStr || typeof htmlStr !== 'string' || !/<h2\b/i.test(htmlStr)) {
+    return { html: htmlStr || '', items: [] };
+  }
+
+  const items = [];
+  const usedIds = new Set();
+
+  const makeUniqueId = (label, idx) => {
+    const base =
+      String(label || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^\w\s-]/g, '')
+        .trim()
+        .replace(/[\s_-]+/g, '-')
+        .replace(/^-+|-+$/g, '') || `section-${idx + 1}`;
+    let candidate = base;
+    let suffix = 2;
+    while (usedIds.has(candidate)) {
+      candidate = `${base}-${suffix}`;
+      suffix += 1;
+    }
+    usedIds.add(candidate);
+    return candidate;
+  };
+
+  const processedHtml = htmlStr.replace(
+    /<h2\b([^>]*)>([\s\S]*?)<\/h2>/gi,
+    (fullMatch, attrs = '', innerHtml = '') => {
+      const label = decodeTocHeadingText(innerHtml);
+      if (!label) return fullMatch;
+
+      const existingIdMatch = attrs.match(/\bid\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+      const rawExisting = existingIdMatch
+        ? (existingIdMatch[1] || existingIdMatch[2] || existingIdMatch[3] || '').trim()
+        : '';
+
+      let headingId = '';
+      if (rawExisting && !usedIds.has(rawExisting)) {
+        headingId = rawExisting;
+        usedIds.add(headingId);
+      } else {
+        headingId = makeUniqueId(label, items.length);
+      }
+
+      items.push({ id: headingId, title: label, index: items.length + 1 });
+
+      if (existingIdMatch) {
+        const updatedAttrs = attrs.replace(
+          /\bid\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i,
+          `id="${headingId}"`
+        );
+        return `<h2${updatedAttrs}>${innerHtml}</h2>`;
+      }
+      return `<h2${attrs} id="${headingId}">${innerHtml}</h2>`;
+    }
+  );
+
+  return { html: processedHtml, items };
 };
 
 // Helper to normalize and fix external URLs
@@ -228,28 +329,28 @@ const parseFaqs = (faqRaw, defaultExamName = '') => {
   return faqs;
 };
 
-// Helper to parse HTML instructions (inst_down or inst_impl) into clean text items
+// Helper to parse HTML instructions (inst_down or inst_impl) preserving formatting
 const parseInstructionItems = (htmlStr) => {
   if (!htmlStr) return [];
   const cleaned = cleanHTML(htmlStr);
   const items = [];
 
-  const liMatches = cleaned.match(/<li[^>]*>(.*?)<\/li>/gi);
+  const liMatches = cleaned.match(/<li[^>]*>([\s\S]*?)<\/li>/gi);
   if (liMatches && liMatches.length > 0) {
     liMatches.forEach((li) => {
-      const text = li.replace(/<[^>]*>/g, '').trim();
-      if (text) items.push(text);
+      const inner = li.replace(/^<li[^>]*>/i, '').replace(/<\/li>$/i, '').trim();
+      if (inner) items.push(inner);
     });
   } else {
     // Split by paragraphs or newlines
-    const pMatches = cleaned.match(/<p[^>]*>(.*?)<\/p>/gi);
+    const pMatches = cleaned.match(/<p[^>]*>([\s\S]*?)<\/p>/gi);
     if (pMatches && pMatches.length > 0) {
       pMatches.forEach((p) => {
-        const text = p.replace(/<[^>]*>/g, '').trim();
-        if (text) items.push(text);
+        const inner = p.replace(/^<p[^>]*>/i, '').replace(/<\/p>$/i, '').trim();
+        if (inner) items.push(inner);
       });
     } else {
-      const lines = cleaned.split(/\n+/).map(l => l.replace(/<[^>]*>/g, '').trim()).filter(Boolean);
+      const lines = cleaned.split(/\n+/).map(l => l.trim()).filter(Boolean);
       items.push(...lines);
     }
   }
@@ -266,6 +367,50 @@ const formatExamHeading = (examName, suffix) => {
     return cleanName;
   }
   return `${cleanName} ${cleanSuffix}`;
+};
+
+/**
+ * Splits a job post's opening narrative intro section from subsequent headings/tables/lists
+ * so only the intro paragraphs collapse cleanly behind "Read More".
+ */
+const splitJobIntroSection = (htmlStr) => {
+  const html = String(htmlStr || '').trim();
+  if (!html) return { introHtml: '', restHtml: '', canCollapse: false };
+
+  const firstTableIdx = html.search(/<table\b/i);
+
+  let headingSearchStart = 0;
+  const leadingHeadingMatch = html.match(
+    /^(?:\s|<p>\s*(?:<br\s*\/?>|&nbsp;)*\s*<\/p>)*<h[1-6]\b[^>]*>[\s\S]*?<\/h[1-6]>/i
+  );
+  if (leadingHeadingMatch) {
+    headingSearchStart = leadingHeadingMatch[0].length;
+  }
+
+  const afterLeading = html.slice(headingSearchStart);
+  const nextHeadingRel = afterLeading.search(/<h[1-6]\b/i);
+  const nextHeadingIdx = nextHeadingRel !== -1 ? headingSearchStart + nextHeadingRel : -1;
+
+  const nextListRel = afterLeading.search(/<(?:ul|ol)\b/i);
+  const nextListIdx = nextListRel !== -1 ? headingSearchStart + nextListRel : -1;
+
+  const boundaries = [firstTableIdx, nextHeadingIdx, nextListIdx].filter((i) => i >= 0);
+  const splitIdx = boundaries.length > 0 ? Math.min(...boundaries) : -1;
+
+  const introHtml = (splitIdx >= 0 ? html.slice(0, splitIdx) : html).trim();
+  const restHtml = (splitIdx >= 0 ? html.slice(splitIdx) : '').trim();
+
+  const introPlain = introHtml
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return {
+    introHtml,
+    restHtml,
+    canCollapse: Boolean(introHtml) && introPlain.length > 260,
+  };
 };
 
 const formatArticleData = (rawInput, type = '', currentPathname = '') => {
@@ -466,11 +611,35 @@ const formatArticleData = (rawInput, type = '', currentPathname = '') => {
   const descriptionHtml = cleanHTML(raw.description || raw.content || '');
   const instDownRaw = cleanHTML(raw.inst_down || raw.downloadInstructions || '');
   const instImplRaw = cleanHTML(raw.inst_impl || raw.importantInstructions || '');
-  const faqRaw = cleanHTML(raw.faq_content || raw.faqs || '');
+
+  // Extract structured FAQs or fallback to legacy FAQ parser
+  let rawFaqs = [];
+  if (Array.isArray(raw.faqs) && raw.faqs.length > 0) {
+    rawFaqs = raw.faqs;
+  } else if (typeof raw.faqs === 'string' && raw.faqs.trim().startsWith('[')) {
+    try {
+      rawFaqs = JSON.parse(raw.faqs);
+    } catch (e) {
+      rawFaqs = [];
+    }
+  }
+
+  if (!rawFaqs || rawFaqs.length === 0) {
+    const legacyFaqRaw = typeof raw.faq_content === 'string' ? cleanHTML(raw.faq_content) : (typeof raw.faqs === 'string' ? cleanHTML(raw.faqs) : '');
+    rawFaqs = parseFaqs(legacyFaqRaw, examNameVal);
+  }
+
+  const normalizedFaqs = Array.isArray(rawFaqs)
+    ? rawFaqs
+      .filter((f) => f && typeof f === 'object' && (f.question || f.answer))
+      .map((f) => ({
+        question: cleanHTML(f.question || ''),
+        answer: cleanHTML(f.answer || ''),
+      }))
+    : [];
 
   const parsedInstDown = parseInstructionItems(instDownRaw);
   const parsedInstImpl = parseInstructionItems(instImplRaw);
-  const parsedFaqItems = parseFaqs(faqRaw, examNameVal);
 
   const resultDetailsObj = (isResult || isAdmitCard) ? {
     examName: examNameVal,
@@ -487,8 +656,8 @@ const formatArticleData = (rawInput, type = '', currentPathname = '') => {
     instDownItems: parsedInstDown,
     instImpl: instImplRaw,
     instImplItems: parsedInstImpl,
-    faqContent: faqRaw,
-    faqItems: parsedFaqItems
+    faqContent: typeof raw.faq_content === 'string' ? cleanHTML(raw.faq_content) : '',
+    faqItems: normalizedFaqs
   } : null;
 
   // Standard Job Details Object
@@ -524,19 +693,55 @@ const formatArticleData = (rawInput, type = '', currentPathname = '') => {
     ? formatDate(raw.released || raw.created_at || raw.createdAt)
     : '';
 
+  // Extract Eligibility Criteria
+  const rawEligibility = raw.eligibility || raw.qualification || '';
+  const eligibilityHtml = cleanHTML(rawEligibility);
+
+  // Extract Application Fee (handles string, application_fee, fees.fee_mode, or fee structure object)
+  let rawFeeStr = '';
+  if (typeof raw.application_fee === 'string' && raw.application_fee.trim()) {
+    rawFeeStr = raw.application_fee.trim();
+  } else if (raw.fees) {
+    if (typeof raw.fees === 'string') {
+      rawFeeStr = raw.fees.trim();
+    } else if (typeof raw.fees === 'object') {
+      if (typeof raw.fees.fee_mode === 'string' && raw.fees.fee_mode.trim()) {
+        rawFeeStr = raw.fees.fee_mode.trim();
+      } else if (raw.fees.gen_fee) {
+        const parts = [];
+        parts.push(`<li><strong>General / OBC / EWS:</strong> ₹${raw.fees.gen_fee}</li>`);
+        if (raw.fees.sc_fee !== undefined) {
+          parts.push(`<li><strong>SC / ST:</strong> ${raw.fees.sc_fee && raw.fees.sc_fee !== '0' ? `₹${raw.fees.sc_fee}` : 'Exempted / No fee'}</li>`);
+        }
+        if (raw.fees.ph_fee !== undefined) {
+          parts.push(`<li><strong>PwBD / PH:</strong> ${raw.fees.ph_fee && raw.fees.ph_fee !== '0' ? `₹${raw.fees.ph_fee}` : 'Exempted / No fee'}</li>`);
+        }
+        rawFeeStr = `<ul data-spread="false">${parts.join('')}</ul>`;
+      }
+    }
+  }
+  const feeHtml = cleanHTML(rawFeeStr);
+
+  // Extract Salary / Pay Scale (handles salary, pay_scale)
+  const rawSalary = (typeof raw.salary === 'string' && raw.salary.trim())
+    ? raw.salary.trim()
+    : ((typeof raw.pay_scale === 'string' && raw.pay_scale.trim()) ? raw.pay_scale.trim() : '');
+  const salaryHtml = cleanHTML(rawSalary);
+
   const jobDetailsObj = isJob ? {
     postName: cleanHTML(raw.title),
     totalVacancies: vacanciesVal,
     jobLocation: cleanJobLocation,
-    qualification: cleanHTML(raw.qualification || ''),
+    qualification: eligibilityHtml || cleanHTML(raw.qualification || ''),
     releaseDate: releaseDateVal,
     startDate: startDateVal,
     endDate: endDateVal,
     examDate: jobExamDateVal,
     minAge: minAgeVal,
     maxAge: maxAgeVal,
-    salary: cleanHTML(raw.salary || ''),
-    applicationFee: cleanHTML(raw.fees?.gen_fee ? `General/OBC: ₹${raw.fees.gen_fee} | SC/ST: Exempted` : (raw.fees || '')),
+    salary: salaryHtml,
+    applicationFee: feeHtml,
+    eligibility: eligibilityHtml,
     officialLink: formatExternalUrl(raw.noti_link || raw.links?.site_url || raw.site_url),
     applyLink: formatExternalUrl(raw.app_link || raw.links?.down_url || raw.down_url),
     admitCardLink: formatExternalUrl(raw.admitCardNotification?.down_url || raw.links?.admit_url),
@@ -562,6 +767,9 @@ const formatArticleData = (rawInput, type = '', currentPathname = '') => {
     lastDate: isJob ? formatDate(raw.app_ends || raw.dates?.last_date) : (isResult ? 'Result Declared' : 'Download Available'),
     image: getImageUrl(raw.featured_media || raw.featured_image || raw.image || raw.banner_image, 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=1200&q=80'),
     content: descriptionHtml,
+    eligibility: eligibilityHtml,
+    applicationFee: feeHtml,
+    salary: salaryHtml,
     state: raw.state,
     dept: raw.dept || deptNameVal,
     department: raw.department,
@@ -570,9 +778,127 @@ const formatArticleData = (rawInput, type = '', currentPathname = '') => {
     isAdmitCard,
     jobDetails: jobDetailsObj,
     resultDetails: resultDetailsObj,
-    metadata: metadataObj
+    layoutVersion: Number(raw.layout_version) || 1,
+    bodySection1: cleanHTML(raw.body_section_1 || ''),
+    bodySection2: cleanHTML(raw.body_section_2 || ''),
+    customOverviewRows: Array.isArray(raw.custom_overview_rows)
+      ? raw.custom_overview_rows.filter((r) => r && r.label && (r.value || r.url))
+      : [],
+    ctaLinks: Array.isArray(raw.cta_links)
+      ? raw.cta_links.filter((l) => l && l.label && l.url)
+      : [],
+    mockTestDirectories: Array.isArray(raw.mock_test_directories)
+      ? raw.mock_test_directories.filter((m) => m && typeof m === 'object' && m.slug)
+      : [],
+    faqs: normalizedFaqs,
+    metadata: metadataObj,
+    status: raw.status || 'publish'
   };
 };
+
+function MockTestDirectoriesSlider({ directories = [] }) {
+  const sliderRef = useRef(null);
+  if (!Array.isArray(directories) || directories.length === 0) return null;
+
+  const scrollSlider = (dir) => {
+    if (!sliderRef.current) return;
+    sliderRef.current.scrollBy({
+      left: dir === 'left' ? -280 : 280,
+      behavior: 'smooth',
+    });
+  };
+
+  return (
+    <div className="my-5 bg-[#fefce8] border border-amber-200/40 rounded-lg p-3.5 sm:p-4 shadow-2xs">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-amber-100 text-amber-700 border border-amber-200/40 shrink-0">
+            <Trophy size={15} />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+              Recommended Mock Test Directories
+            </h3>
+            <p className="text-[11px] text-amber-800/75 truncate">
+              Practice chapter tests, PYQs &amp; full-length exam series
+            </p>
+          </div>
+        </div>
+
+        {directories.length > 1 && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => scrollSlider('left')}
+              aria-label="Scroll left"
+              className="p-1.5 rounded-md bg-white border border-amber-200/50 text-slate-600 hover:text-amber-700 hover:border-amber-300/70 transition-colors cursor-pointer"
+            >
+              <ChevronLeft size={14} />
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollSlider('right')}
+              aria-label="Scroll right"
+              className="p-1.5 rounded-md bg-white border border-amber-200/50 text-slate-600 hover:text-amber-700 hover:border-amber-300/70 transition-colors cursor-pointer"
+            >
+              <ChevronRight size={14} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div
+        ref={sliderRef}
+        className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {directories.map((series) => {
+          const thumb = series.image || series.emblem;
+          const totalTests = series.totalTests || series.total_tests || 0;
+          return (
+            <Link
+              key={series._id || series.slug}
+              href={`/mock-test/${series.slug}`}
+              className="snap-start shrink-0 w-[235px] sm:w-[205px] bg-white border border-amber-200/45 hover:border-amber-300/80 rounded-lg p-3 flex flex-col justify-between transition-all hover:shadow-xs group"
+            >
+              <div className="flex items-start gap-2.5">
+                {thumb ? (
+                  <img
+                    src={getImageUrl(thumb)}
+                    alt={series.title}
+                    className="w-10 h-10 rounded-md object-cover border border-slate-200 shrink-0 bg-slate-50"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-md bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0">
+                    <Trophy size={18} />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-[13px] font-bold text-slate-900 group-hover:text-[#0b63b6] line-clamp-2 leading-snug">
+                    {series.title}
+                  </div>
+                  {series.examination_name ? (
+                    <div className="text-[10.5px] text-slate-500 mt-0.5 truncate">
+                      {series.examination_name}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="mt-2.5 pt-2 border-t border-amber-100 flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded">
+                  {totalTests > 0 ? `${totalTests} Tests` : 'Test Series'}
+                </span>
+                <span className="font-bold text-[#0b63b6] inline-flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
+                  Practice <ChevronRight size={12} />
+                </span>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 const generateFallbackArticle = (articleSlug, currentPathname = '') => {
   const formattedTitle = cleanHTML(articleSlug
@@ -658,9 +984,197 @@ const generateFallbackArticle = (articleSlug, currentPathname = '') => {
       officialLink: 'https://upsc.gov.in',
       applyLink: 'https://upsconline.nic.in'
     },
-    content: `<p>The <strong>UPSC Recruitment 2026 for 212 Specialist, Assistant Professor and More Posts</strong> has been announced by the Union Public Service Commission.</p>`
+    eligibility: `<p>The eligibility requirements are different for each post.</p><ul data-spread="false"><li><strong>Assistant Professor – Anatomy:</strong> Candidates need the prescribed recognised postgraduate medical qualification in Anatomy along with the required teaching experience.</li><li><strong>Assistant Professor – General Medicine:</strong> Candidates generally need MBBS and the prescribed postgraduate medical qualification in Medicine/General Medicine or equivalent DNB, along with the required teaching experience.</li><li><strong>Assistant Editor:</strong> Candidates need the prescribed degree/diploma qualification in Journalism/Mass Communication or the alternative qualification mentioned in the notification, along with relevant experience.</li><li><strong>Specialist Grade II:</strong> Candidates need the prescribed medical qualification, relevant postgraduate qualification and required professional experience.</li><li><strong>Assistant Public Prosecutor:</strong> A recognised <strong>Law degree</strong> and the prescribed experience at the Bar are required.</li><li><strong>Public Law Officer/District Litigation Officer/Law Officer:</strong> Candidates need a Law degree and the required legal practice experience.</li><li><strong>Age Limit:</strong> The maximum age varies according to the post, so candidates must check the exact age requirement for their selected vacancy.</li><li>Candidates must also fulfil the applicable nationality, category, experience and document requirements.</li></ul>`,
+    applicationFee: `<ul><li><strong>General/OBC/EWS and other applicable candidates:</strong> ₹25</li><li><strong>Women candidates:</strong> No fee</li><li><strong>SC candidates:</strong> No fee</li><li><strong>ST candidates:</strong> No fee</li><li><strong>PwBD candidates:</strong> No fee</li><li>Candidates who are required to pay the fee can make payment through the prescribed online payment method.</li></ul>`,
+    salary: `<p>The salary is different for each post according to the 7th Central Pay Commission.</p><ul data-spread="false"><li><strong>Assistant Professor – Anatomy:</strong> Pay Level-11 + applicable NPA.</li><li><strong>Assistant Professor – General Medicine:</strong> Pay Level-11 + applicable NPA.</li><li><strong>Specialist Grade II:</strong> Pay Level-11 + applicable NPA.</li><li><strong>Assistant Editor:</strong> Pay Level-7.</li><li><strong>Assistant Public Prosecutor:</strong> Pay Level-10.</li><li><strong>Public Law Officer/District Litigation Officer/Law Officer:</strong> Pay Level-8.</li><li>Other allowances and benefits will be provided as per applicable government rules.</li></ul>`,
+    content: `<p>The <strong>UPSC Recruitment 2026 for 212 Specialist, Assistant Professor and More Posts</strong> has been announced by the Union Public Service Commission (UPSC) under Advertisement No. 11/2026. This recruitment is for candidates with specialised qualifications in medical, legal, journalism and other professional fields. A total of 212 vacancies are available in different Central Government departments and offices.</p>`
   };
 };
+
+// Professional Compact Interactive FAQ Accordion
+function FaqAccordion({ faqs = [], title = "Commonly asked questions" }) {
+  const [openMap, setOpenMap] = useState({});
+
+  if (!faqs || faqs.length === 0) return null;
+
+  const toggle = (idx) => {
+    setOpenMap((prev) => ({
+      ...prev,
+      [idx]: !prev[idx],
+    }));
+  };
+
+  const cleanLabel = (text, regex) => {
+    if (!text) return '';
+    return String(text).replace(regex, '').trim();
+  };
+
+  return (
+    <div className="my-4 bg-white border border-slate-200 rounded-xl p-3 sm:p-4 shadow-2xs">
+      {/* Header */}
+      <div className="flex items-center gap-2 pb-2 mb-0.5 border-b border-slate-100">
+        <div className="inline-flex items-center justify-center w-5 h-5 rounded bg-gradient-to-br from-amber-400 to-orange-500 text-white font-black text-[9px] shadow-2xs shrink-0 select-none">
+          QA
+        </div>
+        <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight">
+          {title}
+        </h2>
+      </div>
+
+      {/* Accordion Questions List */}
+      <div className="divide-y divide-slate-100">
+        {faqs.map((faq, idx) => {
+          const isOpen = Boolean(openMap[idx]);
+          const questionText = cleanLabel(faq.question, /^(?:Q|Question)\s*[:.\-]\s*/i) || faq.question;
+          const answerText = cleanLabel(faq.answer, /^(?:A|Ans|Answer)\s*[:.\-]\s*/i) || faq.answer;
+
+          return (
+            <div key={idx} className="transition-colors">
+              <button
+                type="button"
+                onClick={() => toggle(idx)}
+                aria-expanded={isOpen}
+                className="w-full py-2 sm:py-2.5 flex items-center justify-between text-left group cursor-pointer gap-2.5 transition-colors"
+              >
+                <span className={`text-sm sm:text-base font-bold transition-colors leading-snug ${isOpen ? 'text-blue-600' : 'text-slate-900 group-hover:text-blue-600'}`}>
+                  <span className="font-bold mr-1.5">Q:</span>
+                  {questionText}
+                </span>
+                <span className="shrink-0 p-0.5 text-slate-400 group-hover:text-slate-700 transition-colors">
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform duration-200 ${isOpen ? 'rotate-180 text-blue-600' : ''}`}
+                  />
+                </span>
+              </button>
+
+              {isOpen && (
+                <div className="pb-2.5 sm:pb-3 pt-0 text-slate-700 text-sm sm:text-base leading-relaxed font-normal animate-in fade-in duration-150">
+                  {/<[a-z][\s\S]*>/i.test(answerText) ? (
+                    <div className="flex items-start gap-1.5">
+                      <span className="font-bold text-slate-900 shrink-0 select-none">Ans:</span>
+                      <div
+                        className="article-raw-html flex-1 min-w-0 text-slate-700 text-sm sm:text-base leading-relaxed"
+                        dangerouslySetInnerHTML={{ __html: answerText }}
+                      />
+                    </div>
+                  ) : (
+                    <p className="whitespace-pre-line text-slate-700 text-sm sm:text-base leading-relaxed font-normal">
+                      <span className="font-bold text-slate-900 mr-1.5 select-none">Ans:</span>
+                      {answerText}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// Collapsible Table of Contents strictly for Blog / Article pages (closed by default)
+function BlogTableOfContents({ items = [] }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [activeId, setActiveId] = useState('');
+
+  if (!Array.isArray(items) || items.length === 0) return null;
+
+  const handleSelectHeading = (id) => {
+    setActiveId(id);
+    if (typeof document === 'undefined') return;
+    const targetEl = document.getElementById(id);
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  return (
+    <section
+      aria-label="Table of Contents"
+      className="mb-5 rounded-xl border border-slate-200/90 bg-white shadow-xs overflow-hidden"
+    >
+      <button
+        type="button"
+        onClick={() => setIsOpen((prev) => !prev)}
+        aria-expanded={isOpen}
+        aria-controls="blog-toc-panel"
+        className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 sm:px-4 sm:py-3 text-left transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0b63b6]/30 ${isOpen ? 'bg-slate-50/90' : 'bg-slate-50/60 hover:bg-slate-100/70'
+          }`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="w-8 h-8 rounded-lg bg-[#0b63b6]/10 text-[#0b63b6] border border-[#0b63b6]/15 flex items-center justify-center shrink-0">
+            <List className="w-4 h-4" />
+          </span>
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="text-sm sm:text-[15px] font-bold text-slate-900 tracking-tight">
+              Table of Contents
+            </span>
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[11px] font-semibold text-slate-600 tabular-nums">
+              {items.length} {items.length === 1 ? 'Section' : 'Sections'}
+            </span>
+          </div>
+        </div>
+
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200/90 text-xs font-bold text-[#0b63b6] shadow-2xs shrink-0">
+          <span>{isOpen ? 'Hide' : 'Show'}</span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 transition-transform duration-300 ease-out ${isOpen ? 'rotate-180' : 'rotate-0'
+              }`}
+          />
+        </span>
+      </button>
+
+      <div
+        id="blog-toc-panel"
+        className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+          }`}
+      >
+        <div className="overflow-hidden">
+          <div className="border-t border-slate-200/80 bg-white p-2.5 sm:p-3.5">
+            <nav aria-label="Article sections">
+              <ol className="grid grid-cols-1 gap-1">
+                {items.map((item) => {
+                  const isActive = activeId === item.id;
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectHeading(item.id)}
+                        className={`group w-full text-left flex items-center gap-2.5 px-2.5 py-1.5 sm:py-2 rounded-lg text-xs sm:text-[13px] transition-all duration-150 cursor-pointer ${isActive
+                          ? 'bg-blue-50/90 text-[#0b63b6] font-bold border border-blue-200/80 shadow-2xs'
+                          : 'text-slate-700 hover:bg-slate-50 hover:text-[#0b63b6] border border-transparent font-medium'
+                          }`}
+                      >
+                        <span
+                          className={`inline-flex items-center justify-center min-w-[22px] h-[22px] px-1 rounded-md text-[10.5px] font-bold tabular-nums shrink-0 transition-colors ${isActive
+                            ? 'bg-[#0b63b6] text-white'
+                            : 'bg-slate-100 text-slate-600 group-hover:bg-[#0b63b6] group-hover:text-white'
+                            }`}
+                        >
+                          {String(item.index).padStart(2, '0')}
+                        </span>
+                        <span className="flex-1 min-w-0 truncate leading-snug">
+                          {item.title}
+                        </span>
+                        <ChevronRight
+                          className={`w-3.5 h-3.5 shrink-0 transition-all duration-150 ${isActive
+                            ? 'text-[#0b63b6] translate-x-0.5 opacity-100'
+                            : 'text-slate-300 group-hover:text-[#0b63b6] group-hover:translate-x-0.5'
+                            }`}
+                        />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </nav>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 export default function SingleArticlePage({ initialData = null }) {
   const params = useParams();
@@ -678,12 +1192,27 @@ export default function SingleArticlePage({ initialData = null }) {
   const [showLeftAd, setShowLeftAd] = useState(true);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isAuthorBioExpanded, setIsAuthorBioExpanded] = useState(false);
+  const [expandedJobIntroKey, setExpandedJobIntroKey] = useState(null);
   const [unlockedUrls, setUnlockedUrls] = useState({});
+  const [isDailyUnlocked, setIsDailyUnlocked] = useState(false);
   const [internalLinkModal, setInternalLinkModal] = useState({
     isOpen: false,
     targetUrl: '',
     targetWindow: '_self',
   });
+
+  // Sync daily IP/local unlock status on mount
+  useEffect(() => {
+    if (isDailyPopupUnlocked()) {
+      setIsDailyUnlocked(true);
+    }
+    syncDailyPopupWithServer().then((unlocked) => {
+      if (unlocked) setIsDailyUnlocked(true);
+    });
+  }, []);
+
+  // Popup opens every time when user clicks link; WhatsApp redirect behaviour frequency is handled inside modal
+  const isUrlUnlocked = (url) => false;
 
   // Reset banner loaded status when article image changes
   useEffect(() => {
@@ -712,7 +1241,7 @@ export default function SingleArticlePage({ initialData = null }) {
           return;
         }
 
-        if (unlockedUrls[href]) {
+        if (isUrlUnlocked(href)) {
           a.setAttribute('href', href);
           a.removeAttribute('data-href');
           a.removeAttribute('role');
@@ -726,7 +1255,7 @@ export default function SingleArticlePage({ initialData = null }) {
         }
       });
     });
-  }, [article?.content, article?.resultDetails, unlockedUrls]);
+  }, [article?.content, article?.resultDetails, unlockedUrls, isDailyUnlocked]);
 
   const handleArticleContentClick = (e) => {
     const link = e.target.closest('a') || e.target.closest('[role="button"][data-href]');
@@ -760,8 +1289,9 @@ export default function SingleArticlePage({ initialData = null }) {
     );
 
     if (isInsideArticleContent) {
-      if (unlockedUrls[href]) {
-        // Link already unlocked after countdown timer; allow normal browser navigation
+      if (isUrlUnlocked(href)) {
+        // Link already unlocked today; open link directly
+        window.open(href, link.getAttribute('target') || '_blank');
         return;
       }
       e.preventDefault();
@@ -777,146 +1307,32 @@ export default function SingleArticlePage({ initialData = null }) {
   const isJobPage = pathname.startsWith('/job') || article?.isJob;
   const isAdmitCardPage = pathname.startsWith('/admit-card') || article?.isAdmitCard || article?.category?.toLowerCase().includes('admit');
   const isResultPage = (!isAdmitCardPage && (pathname.startsWith('/result') || article?.isResult || article?.category?.toLowerCase().includes('result')));
+  const isBlogOnlyPage = Boolean(
+    article &&
+    !isJobPage &&
+    !isAdmitCardPage &&
+    !isResultPage &&
+    !article.isJob &&
+    !article.isAdmitCard &&
+    !article.isResult
+  );
 
-  useEffect(() => {
-    window.scrollTo(0, 0);
-    if (initialData) {
-      const formatted = formatArticleData(initialData, initialData.type || '', pathname);
-      setArticle(formatted);
-      setLoading(false);
-      fetchSidebarJobs();
-      fetchRelatedJobs();
-    } else if (slug) {
-      fetchArticleData(slug);
-    } else {
-      setLoading(false);
-    }
-  }, [slug, pathname, initialData]);
-
-  // Dynamically update page Title, Meta Description & Keywords
-  useEffect(() => {
-    if (article && typeof document !== 'undefined') {
-      const rawTitle = article.title || article.metadata?.m_title;
-      if (rawTitle) {
-        document.title = `${rawTitle} | Education Masters`;
-      }
-      if (article.metadata?.m_desc) {
-        let metaDesc = document.querySelector('meta[name="description"]');
-        if (!metaDesc) {
-          metaDesc = document.createElement('meta');
-          metaDesc.name = 'description';
-          document.head.appendChild(metaDesc);
-        }
-        metaDesc.content = article.metadata.m_desc;
-      }
-      if (article.metadata?.m_keys) {
-        let metaKeys = document.querySelector('meta[name="keywords"]');
-        if (!metaKeys) {
-          metaKeys = document.createElement('meta');
-          metaKeys.name = 'keywords';
-          document.head.appendChild(metaKeys);
-        }
-        metaKeys.content = article.metadata.m_keys;
-      }
-    }
-  }, [article]);
-
-  const fetchArticleData = async (articleSlug) => {
-    setLoading(true);
-    try {
-      fetchSidebarJobs();
-      fetchRelatedJobs();
-
-      // 1. If on /result route, try Result endpoint first
-      if (pathname.startsWith('/result')) {
-        const resRes = await fetch(`${API_BASE}/results/${articleSlug}`);
-        const dataRes = await resRes.json();
-        if (dataRes.success && dataRes.data) {
-          setArticle(formatArticleData(dataRes.data, 'result', pathname));
-          setLoading(false);
-          return;
-        }
-      }
-
-      // 2. If on /admit-card route, try Admit Card endpoint first
-      if (pathname.startsWith('/admit-card')) {
-        const resAC = await fetch(`${API_BASE}/admit-cards/${articleSlug}`);
-        const dataAC = await resAC.json();
-        if (dataAC.success && dataAC.data) {
-          setArticle(formatArticleData(dataAC.data, 'admit-card', pathname));
-          setLoading(false);
-          return;
-        }
-      }
-
-      // 3. If on /job route, try Job endpoint first
-      if (pathname.startsWith('/job')) {
-        const resJob = await fetch(`${API_BASE}/jobs/${articleSlug}`);
-        const dataJob = await resJob.json();
-        if (dataJob.success && dataJob.data) {
-          setArticle(formatArticleData(dataJob.data, 'job', pathname));
-          setLoading(false);
-          return;
-        }
-      }
-
-      // 4. Try Blog endpoint
-      let res = await fetch(`${API_BASE}/blogs/${articleSlug}`);
-      let data = await res.json();
-
-      if (data.success && data.data) {
-        setArticle(formatArticleData(data.data, 'blog', pathname));
-        setLoading(false);
-        return;
-      }
-
-      // 5. Fallback check results
-      if (!pathname.startsWith('/result')) {
-        res = await fetch(`${API_BASE}/results/${articleSlug}`);
-        data = await res.json();
-        if (data.success && data.data) {
-          setArticle(formatArticleData(data.data, 'result', pathname));
-          setLoading(false);
-          return;
-        }
-      }
-
-      // 6. Fallback check admit cards
-      if (!pathname.startsWith('/admit-card')) {
-        res = await fetch(`${API_BASE}/admit-cards/${articleSlug}`);
-        data = await res.json();
-        if (data.success && data.data) {
-          setArticle(formatArticleData(data.data, 'admit-card', pathname));
-          setLoading(false);
-          return;
-        }
-      }
-
-      // 7. Fallback check jobs
-      if (!pathname.startsWith('/job')) {
-        res = await fetch(`${API_BASE}/jobs/${articleSlug}`);
-        data = await res.json();
-        if (data.success && data.data) {
-          setArticle(formatArticleData(data.data, 'job', pathname));
-          setLoading(false);
-          return;
-        }
-      }
-
-      // If not found in any endpoint, trigger notFound
-      notFound();
-    } catch (err) {
-      console.error('Fetch article error:', err);
-      notFound();
-    } finally {
-      setLoading(false);
-    }
-  };
+  const rawArticleContent = article?.content || '';
+  const blogTocData = useMemo(
+    () =>
+      isBlogOnlyPage && rawArticleContent
+        ? buildBlogTocData(rawArticleContent)
+        : { html: rawArticleContent, items: [] },
+    [isBlogOnlyPage, rawArticleContent]
+  );
 
   const fetchSidebarJobs = async () => {
     try {
       setSidebarLoading(true);
-      const res = await fetch(`${API_BASE}/jobs/expiring-soon?limit=6`);
+      const res = await fetch(`${API_BASE}/jobs/expiring-soon?limit=6`, {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+      });
       const data = await res.json();
       if (data.success && Array.isArray(data.data) && data.data.length > 0) {
         const formatted = data.data.map((item, idx) => ({
@@ -931,7 +1347,10 @@ export default function SingleArticlePage({ initialData = null }) {
         setExpiringCount(data.total || data.count || formatted.length);
       } else {
         // When no jobs are expiring in the next 30 days, load real published jobs from database
-        const fallbackRes = await fetch(`${API_BASE}/jobs?status=publish&limit=6`);
+        const fallbackRes = await fetch(`${API_BASE}/jobs?status=publish&limit=6`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+        });
         const fallbackData = await fallbackRes.json();
         if (fallbackData.success && Array.isArray(fallbackData.data) && fallbackData.data.length > 0) {
           const formatted = fallbackData.data.map((item, idx) => ({
@@ -952,7 +1371,10 @@ export default function SingleArticlePage({ initialData = null }) {
     } catch (err) {
       console.error('Sidebar fetch error:', err);
       try {
-        const fallbackRes = await fetch(`${API_BASE}/jobs?status=publish&limit=6`);
+        const fallbackRes = await fetch(`${API_BASE}/jobs?status=publish&limit=6`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+        });
         const fallbackData = await fallbackRes.json();
         if (fallbackData.success && Array.isArray(fallbackData.data) && fallbackData.data.length > 0) {
           const formatted = fallbackData.data.map((item, idx) => ({
@@ -978,7 +1400,10 @@ export default function SingleArticlePage({ initialData = null }) {
 
   const fetchRelatedJobs = async () => {
     try {
-      const res = await fetch(`${API_BASE}/jobs?status=publish&limit=6`);
+      const res = await fetch(`${API_BASE}/jobs?status=publish&limit=6`, {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' },
+      });
       const data = await res.json();
       if (data.success && Array.isArray(data.data) && data.data.length > 0) {
         const formatted = data.data.map((item, idx) => ({
@@ -999,6 +1424,158 @@ export default function SingleArticlePage({ initialData = null }) {
     }
   };
 
+  const fetchArticleData = async (articleSlug) => {
+    setLoading(true);
+    try {
+      fetchSidebarJobs();
+      fetchRelatedJobs();
+
+      // 1. If on /result route, try Result endpoint first
+      if (pathname.startsWith('/result')) {
+        const resRes = await fetch(`${API_BASE}/results/${articleSlug}`, { cache: 'no-store' });
+        const dataRes = await resRes.json();
+        if (dataRes.success && dataRes.data) {
+          setArticle(formatArticleData(dataRes.data, 'result', pathname));
+          setLoading(false);
+          return;
+        }
+      }
+
+      // 2. If on /admit-card route, try Admit Card endpoint first
+      if (pathname.startsWith('/admit-card')) {
+        const resAC = await fetch(`${API_BASE}/admit-cards/${articleSlug}`, { cache: 'no-store' });
+        const dataAC = await resAC.json();
+        if (dataAC.success && dataAC.data) {
+          setArticle(formatArticleData(dataAC.data, 'admit-card', pathname));
+          setLoading(false);
+          return;
+        }
+      }
+
+      // 3. Fallback / Standard: Check /blogs
+      const res = await fetch(`${API_BASE}/blogs/${articleSlug}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (data.success && data.data) {
+        setArticle(formatArticleData(data.data, 'blog', pathname));
+        setLoading(false);
+        return;
+      }
+
+      // 4. Check /jobs
+      const resJob = await fetch(`${API_BASE}/jobs/${articleSlug}`, { cache: 'no-store' });
+      const dataJob = await resJob.json();
+      if (dataJob.success && dataJob.data) {
+        setArticle(formatArticleData(dataJob.data, 'job', pathname));
+        setLoading(false);
+        return;
+      }
+
+      // 5. Cross check result if not visited via /result
+      if (!pathname.startsWith('/result')) {
+        const resRes = await fetch(`${API_BASE}/results/${articleSlug}`, { cache: 'no-store' });
+        const dataRes = await resRes.json();
+        if (dataRes.success && dataRes.data) {
+          setArticle(formatArticleData(dataRes.data, 'result', pathname));
+          setLoading(false);
+          return;
+        }
+      }
+
+      // 6. Cross check admit card if not visited via /admit-card
+      if (!pathname.startsWith('/admit-card')) {
+        const resAC = await fetch(`${API_BASE}/admit-cards/${articleSlug}`, { cache: 'no-store' });
+        const dataAC = await resAC.json();
+        if (dataAC.success && dataAC.data) {
+          setArticle(formatArticleData(dataAC.data, 'admit-card', pathname));
+          setLoading(false);
+          return;
+        }
+      }
+
+      // 7. Check /syllabus endpoint
+      const resSyl = await fetch(`${API_BASE}/syllabus/${articleSlug}`, { cache: 'no-store' });
+      const dataSyl = await resSyl.json();
+      if (dataSyl.success && dataSyl.data) {
+        setArticle(formatArticleData(dataSyl.data, 'syllabus', pathname));
+        setLoading(false);
+        return;
+      }
+
+      // If not found in any endpoint, trigger notFound
+      notFound();
+    } catch (err) {
+      console.error('Fetch article error:', err);
+      notFound();
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    if (initialData) {
+      const formatted = formatArticleData(initialData, initialData.type || '', pathname);
+      setArticle(formatted);
+      setLoading(false);
+      fetchSidebarJobs();
+      fetchRelatedJobs();
+    } else if (slug) {
+      fetchArticleData(slug);
+    } else {
+      setLoading(false);
+    }
+  }, [slug, pathname, initialData]);
+
+  // Dynamically update page Title, Meta Description & Keywords
+  useEffect(() => {
+    if (article && typeof document !== 'undefined') {
+      const rawTitle = article.title || article.metadata?.m_title;
+      const statusNormalized = String(article.status || 'publish').toLowerCase().trim();
+      const isPublished = ['publish', 'published', 'active'].includes(statusNormalized);
+
+      if (rawTitle) {
+        const cleanDocTitle = String(rawTitle)
+          .replace(/\s*(?:\||-|—|–)\s*Education\s*Masters\s*$/i, '')
+          .trim();
+        document.title = isPublished
+          ? cleanDocTitle
+          : `[PREVIEW] ${cleanDocTitle}`;
+      }
+
+      // Handle robots tag for preview pages (strictly noindex, nofollow for pending/drafts)
+      let robotsMeta = document.querySelector('meta[name="robots"]');
+      if (!isPublished) {
+        if (!robotsMeta) {
+          robotsMeta = document.createElement('meta');
+          robotsMeta.name = 'robots';
+          document.head.appendChild(robotsMeta);
+        }
+        robotsMeta.content = 'noindex, nofollow';
+      } else if (robotsMeta && robotsMeta.content === 'noindex, nofollow') {
+        robotsMeta.content = 'index, follow';
+      }
+
+      if (article.metadata?.m_desc) {
+        let metaDesc = document.querySelector('meta[name="description"]');
+        if (!metaDesc) {
+          metaDesc = document.createElement('meta');
+          metaDesc.name = 'description';
+          document.head.appendChild(metaDesc);
+        }
+        metaDesc.content = article.metadata.m_desc;
+      }
+      if (article.metadata?.m_keys) {
+        let metaKeys = document.querySelector('meta[name="keywords"]');
+        if (!metaKeys) {
+          metaKeys = document.createElement('meta');
+          metaKeys.name = 'keywords';
+          document.head.appendChild(metaKeys);
+        }
+        metaKeys.content = article.metadata.m_keys;
+      }
+    }
+  }, [article]);
+
   const handleCopyLink = () => {
     if (typeof window !== 'undefined') {
       navigator.clipboard.writeText(window.location.href);
@@ -1018,69 +1595,240 @@ export default function SingleArticlePage({ initialData = null }) {
   return (
     <div className="min-h-screen flex flex-col bg-white text-slate-800 font-sans">
       {/* Global CSS overrides for clean HTML rendering */}
-      <style jsx global>{`
+      <style>{`
         .article-raw-html {
           width: 100% !important;
           max-width: 100% !important;
           word-break: break-word;
           overflow-wrap: break-word;
         }
-        .article-raw-html table {
-          width: 100% !important;
-          display: block !important;
-          overflow-x: auto !important;
-          max-width: 100% !important;
-          border-collapse: collapse !important;
-          margin-top: 1rem !important;
-          margin-bottom: 1.5rem !important;
-          border: 1px solid #e2e8f0 !important;
+        .article-raw-html p:empty,
+        .article-raw-html p:has(br:only-child) {
+          display: none;
         }
-        .article-raw-html th {
-          background-color: #f8fafc !important;
-          font-weight: 600 !important;
-          color: #334155 !important;
-          padding: 0.75rem !important;
-          border: 1px solid #e2e8f0 !important;
-          text-align: left !important;
+        .article-raw-html strong,
+        .article-raw-html b {
+          font-weight: 700 !important;
+          color: #0f172a !important;
+        }
+        .article-raw-html .article-table-wrap {
+          width: 100% !important;
+          margin: 1.35rem 0 1.65rem !important;
+          border-radius: 0.75rem !important;
+          border: 1px solid rgba(203, 213, 225, 0.95) !important;
+          background-color: #ffffff !important;
+          overflow: hidden !important;
+          box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.05) !important;
+        }
+        .article-raw-html .article-table-scroll {
+          width: 100% !important;
+          overflow-x: auto !important;
+        }
+        .article-raw-html figure.table {
+          width: 100% !important;
+          margin: 1.35rem 0 1.65rem !important;
+        }
+        .article-raw-html table {
+          display: table !important;
+          width: 100% !important;
+          max-width: 100% !important;
+          border-collapse: separate !important;
+          border-spacing: 0 !important;
+          margin: 1.35rem 0 1.65rem !important;
+          font-size: 0.875rem !important;
+          border: 1px solid rgba(203, 213, 225, 0.95) !important;
+          border-radius: 0.75rem !important;
+          background-color: #ffffff !important;
+          overflow: hidden !important;
+          box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.05) !important;
+        }
+        .article-raw-html .article-table-wrap table {
+          border: none !important;
+          border-radius: 0 !important;
+          border-collapse: collapse !important;
+          margin: 0 !important;
+          box-shadow: none !important;
         }
         .article-raw-html td {
-          padding: 0.75rem !important;
-          border: 1px solid #e2e8f0 !important;
+          padding: 0.72rem 1rem !important;
+          font-size: 0.875rem !important;
           color: #1e293b !important;
-          font-weight: 400 !important;
+          font-weight: 500 !important;
+          line-height: 1.55 !important;
+          text-align: left !important;
+          vertical-align: middle !important;
+          border: none !important;
+          border-bottom: 1px solid #e2e8f0 !important;
+          border-right: 1px solid #e2e8f0 !important;
+          background-color: #ffffff !important;
+          transition: background-color 0.15s ease;
+        }
+        .article-raw-html tbody tr td:first-child,
+        .article-raw-html tr td:first-child {
+          font-weight: 600 !important;
+          color: #0f172a !important;
+        }
+        .article-raw-html tbody tr td:last-child,
+        .article-raw-html td:last-child {
+          border-right: none !important;
+        }
+        .article-raw-html tbody tr:last-child td,
+        .article-raw-html tr:last-child td {
+          border-bottom: none !important;
+        }
+        .article-raw-html tbody tr:nth-child(odd) td {
+          background-color: #ffffff !important;
+        }
+        .article-raw-html tbody tr:nth-child(even) td {
+          background-color: rgba(248, 250, 252, 0.78) !important;
+        }
+        .article-raw-html tbody tr:hover td {
+          background-color: rgba(239, 246, 255, 0.45) !important;
+        }
+        .article-raw-html table thead tr th,
+        .article-raw-html table thead tr td,
+        .article-raw-html table > tbody > tr:first-child > th,
+        .article-raw-html table > tr:first-child > th,
+        .article-raw-html table:not(:has(thead)):not(:has(th)) > tbody > tr:first-child > td,
+        .article-raw-html table:not(:has(thead)):not(:has(th)) > tr:first-child > td {
+          background-color: #0b63b6 !important;
+          color: #ffffff !important;
+          font-weight: 700 !important;
+          text-transform: uppercase !important;
+          letter-spacing: 0.04em !important;
+          font-size: 0.75rem !important;
+          padding: 0.78rem 1rem !important;
+          text-align: left !important;
+          vertical-align: middle !important;
+          border: none !important;
+          border-bottom: 1px solid rgba(203, 213, 225, 0.95) !important;
+          border-right: 1px solid rgba(255, 255, 255, 0.22) !important;
+          line-height: 1.35 !important;
+        }
+        .article-raw-html table thead *,
+        .article-raw-html table > tbody > tr:first-child > th *,
+        .article-raw-html table > tr:first-child > th *,
+        .article-raw-html table:not(:has(thead)):not(:has(th)) > tbody > tr:first-child *,
+        .article-raw-html table:not(:has(thead)):not(:has(th)) > tr:first-child * {
+          color: #ffffff !important;
+          font-weight: 700 !important;
+          font-size: 0.75rem !important;
+          text-transform: uppercase !important;
+          letter-spacing: 0.04em !important;
+          margin: 0 !important;
+          padding: 0 !important;
+        }
+        .article-raw-html table thead th:last-child,
+        .article-raw-html table thead td:last-child,
+        .article-raw-html table > tbody > tr:first-child > th:last-child,
+        .article-raw-html table > tr:first-child > th:last-child,
+        .article-raw-html table:not(:has(thead)):not(:has(th)) > tbody > tr:first-child > td:last-child,
+        .article-raw-html table:not(:has(thead)):not(:has(th)) > tr:first-child > td:last-child {
+          border-right: none !important;
+        }
+        .article-raw-html table thead tr:hover th,
+        .article-raw-html table thead tr:hover td,
+        .article-raw-html table > tbody > tr:first-child:hover > th,
+        .article-raw-html table > tr:first-child:hover > th,
+        .article-raw-html table:not(:has(thead)):not(:has(th)) > tbody > tr:first-child:hover > td,
+        .article-raw-html table:not(:has(thead)):not(:has(th)) > tr:first-child:hover > td {
+          background-color: #0b63b6 !important;
+          color: #ffffff !important;
+        }
+        .article-raw-html table tbody tr:not(:first-child) th {
+          background-color: #f8fafc !important;
+          color: #0f172a !important;
+          font-weight: 600 !important;
+          font-size: 0.875rem !important;
+          padding: 0.72rem 1rem !important;
+          text-align: left !important;
+          border: none !important;
+          border-bottom: 1px solid #e2e8f0 !important;
+          border-right: 1px solid #e2e8f0 !important;
+        }
+        .article-raw-html table td p,
+        .article-raw-html table th p {
+          margin: 0 !important;
+          padding: 0 !important;
+          font-size: inherit !important;
+          line-height: inherit !important;
+          color: inherit !important;
         }
         .article-raw-html ul {
           list-style-type: disc !important;
-          padding-left: 1.25rem !important;
-          margin-top: 0.5rem !important;
-          margin-bottom: 1rem !important;
+          padding-left: 1.4rem !important;
+          margin-top: 0.55rem !important;
+          margin-bottom: 1.1rem !important;
         }
         .article-raw-html ol {
           list-style-type: decimal !important;
-          padding-left: 1.25rem !important;
-          margin-top: 0.5rem !important;
-          margin-bottom: 1rem !important;
+          padding-left: 1.4rem !important;
+          margin-top: 0.55rem !important;
+          margin-bottom: 1.1rem !important;
         }
         .article-raw-html li {
-          margin-bottom: 0.35rem !important;
-          line-height: 1.6 !important;
+          margin-bottom: 0.42rem !important;
+          line-height: 1.65 !important;
+          color: #334155 !important;
         }
         .article-raw-html a {
           color: #2563eb !important;
           text-decoration: underline !important;
           font-weight: 500 !important;
         }
-        .article-raw-html h2, .article-raw-html h3 {
+        .article-raw-html blockquote {
+          border-left: 3px solid #0b63b6 !important;
+          background-color: #f8fafc !important;
+          padding: 0.75rem 1rem !important;
+          margin: 1.25rem 0 !important;
+          border-radius: 0 0.5rem 0.5rem 0 !important;
+          color: #334155 !important;
+        }
+        .article-raw-html h2 {
+          font-size: clamp(1.325rem, 2vw, 1.55rem) !important;
+          font-weight: 800 !important;
+          color: #0f172a !important;
+          line-height: 1.32 !important;
+          letter-spacing: -0.015em !important;
+          margin-top: 2rem !important;
+          margin-bottom: 0.9rem !important;
+          padding: 0.1rem 0 0.1rem 0.85rem !important;
+          border-left: 4px solid #0b63b6 !important;
+          scroll-margin-top: 5.5rem !important;
+        }
+        .article-raw-html h2:first-child {
+          margin-top: 0.35rem !important;
+        }
+        .article-raw-html h3 {
+          font-size: clamp(1.1rem, 1.45vw, 1.24rem) !important;
           font-weight: 700 !important;
           color: #0f172a !important;
-          margin-top: 1.75rem !important;
-          margin-bottom: 0.75rem !important;
+          line-height: 1.38 !important;
+          letter-spacing: -0.01em !important;
+          margin-top: 1.5rem !important;
+          margin-bottom: 0.6rem !important;
+        }
+        .article-raw-html h4 {
+          font-size: 1.03125rem !important;
+          font-weight: 700 !important;
+          color: #1e293b !important;
+          line-height: 1.42 !important;
+          margin-top: 1.15rem !important;
+          margin-bottom: 0.45rem !important;
+        }
+        .article-raw-html h2 *,
+        .article-raw-html h3 *,
+        .article-raw-html h4 * {
+          font-size: inherit !important;
+          font-weight: inherit !important;
+          color: inherit !important;
+          line-height: inherit !important;
         }
         .article-raw-html p {
           width: 100% !important;
           max-width: 100% !important;
           margin-bottom: 0.85rem !important;
-          line-height: 1.7 !important;
+          line-height: 1.72 !important;
           color: #334155 !important;
           text-align: justify !important;
           text-justify: inter-word !important;
@@ -1108,6 +1856,29 @@ export default function SingleArticlePage({ initialData = null }) {
       `}</style>
 
       <Header />
+
+      {/* ================= ADMIN PREVIEW MODE BANNER ================= */}
+      {article && !['publish', 'published', 'active'].includes(String(article.status || 'publish').toLowerCase().trim()) && (
+        <aside
+          aria-label="Admin Preview Mode Banner"
+          className="w-full bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 text-slate-950 px-4 py-2.5 text-xs font-semibold flex flex-wrap items-center justify-between gap-3 border-b border-amber-600 shadow-md sticky top-0 z-50 select-none"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="bg-slate-950 text-amber-300 text-[10px] uppercase font-black px-2 py-0.5 rounded tracking-wider shrink-0 shadow-xs">
+              Preview Mode
+            </span>
+            <span className="truncate">
+              This post is currently <strong className="uppercase underline decoration-slate-900/40">{article.status || 'Pending'}</strong>. Only logged-in portal staff can view this preview. It is hidden from the public and excluded from search indexing.
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-[10px] font-mono font-bold bg-slate-950/10 px-2 py-0.5 rounded border border-slate-950/15">
+              robots: noindex, nofollow
+            </span>
+          </div>
+        </aside>
+      )}
+
       <LiveTicker />
 
       {/* Main Page Container */}
@@ -1119,34 +1890,29 @@ export default function SingleArticlePage({ initialData = null }) {
           {/* ================= LEFT SKYSCRAPER AD CONTAINER ================= */}
           {showLeftAd && (
             <aside className="hidden xl:block xl:col-span-2 sticky top-20 self-start z-10">
-              <div className="w-[160px] mx-auto bg-slate-900 text-white rounded overflow-hidden shadow-sm relative group">
-                <button
-                  onClick={() => setShowLeftAd(false)}
-                  className="absolute top-1 right-1 text-slate-400 hover:text-white z-10 bg-black/40 p-0.5 rounded"
-                  title="Close Ad"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-                <div className="p-3 text-center border-b border-slate-800">
-                  <span className="text-[10px] uppercase font-bold tracking-widest text-emerald-400">Sponsored Ad</span>
-                </div>
-                <div className="p-4 space-y-3 text-center">
-                  <p className="text-xs font-semibold leading-snug text-slate-100">
-                    Latest Government Exam & Career Updates 2026
-                  </p>
-                  <div className="w-full h-44 bg-gradient-to-b from-blue-950 to-slate-900 rounded flex items-center justify-center border border-blue-900/50 p-2">
-                    <span className="text-[11px] text-blue-200 font-medium leading-tight">100% Verified Job Alerts & Preparation</span>
+              <DynamicAdSlot slotKey="article_left_skyscraper" dimensions="160 x 400" minHeight="400px" className="w-[160px] h-[400px] mx-auto">
+                <div className="w-[160px] h-[400px] mx-auto bg-slate-900 text-white rounded overflow-hidden shadow-sm relative group flex flex-col justify-between">
+                  <div className="p-2.5 text-center border-b border-slate-800">
+                    <span className="text-[10px] uppercase font-bold tracking-widest text-emerald-400">Sponsored Ad</span>
                   </div>
-                  <a
-                    href="https://educationmasters.in"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="block bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs py-2 px-2 rounded transition"
-                  >
-                    Explore Updates
-                  </a>
+                  <div className="p-3 flex-1 flex flex-col justify-between text-center">
+                    <p className="text-xs font-semibold leading-snug text-slate-100">
+                      Latest Government Exam & Career Updates 2026
+                    </p>
+                    <div className="w-full flex-1 my-3 bg-gradient-to-b from-blue-950 to-slate-900 rounded flex items-center justify-center border border-blue-900/50 p-2.5">
+                      <span className="text-[11px] text-blue-200 font-medium leading-tight">100% Verified Job Alerts & Preparation</span>
+                    </div>
+                    <a
+                      href="https://educationmasters.in"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs py-2 px-2 rounded transition"
+                    >
+                      Explore Updates
+                    </a>
+                  </div>
                 </div>
-              </div>
+              </DynamicAdSlot>
             </aside>
           )}
 
@@ -1154,7 +1920,7 @@ export default function SingleArticlePage({ initialData = null }) {
           <section className={`col-span-1 lg:col-span-8 ${showLeftAd ? 'xl:col-span-7' : 'xl:col-span-7'} space-y-4`}>
 
             {/* Top Breadcrumb Links */}
-            <nav className="flex items-center space-x-1.5 text-xs text-slate-500 mb-2 overflow-x-auto whitespace-nowrap">
+            <nav className="flex items-center space-x-1.5 text-xs text-slate-500 mb-2 overflow-x-auto whitespace-nowrap scrollbar-none [&::-webkit-scrollbar]:hidden">
               <Link href="/" className="hover:text-blue-600 font-normal">Home</Link>
               <ChevronRight className="w-3 h-3 text-slate-400 shrink-0" />
               {isJobPage ? (
@@ -1176,6 +1942,49 @@ export default function SingleArticlePage({ initialData = null }) {
               </span>
             </nav>
 
+            {/* Top Ad Banner Space (After Breadcrumbs, Before Article Content - Max 800px Width, 115px Height) */}
+            <div className="w-full my-3">
+              <DynamicAdSlot
+                slotKey="article_top_banner"
+                dimensions="800 x 115"
+                formatName="Top Banner (After Breadcrumbs)"
+                minHeight="115px"
+                className="w-full min-h-[115px]"
+              >
+                {/* Default Native Fallback Banner */}
+                <div className="w-full h-[115px] bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white rounded-xl px-4 sm:px-6 flex items-center justify-between gap-4 shadow-sm border border-blue-900/50 hover:border-blue-700/60 transition group overflow-hidden relative">
+                  <div className="flex items-center gap-3.5 sm:gap-4 min-w-0 z-10">
+                    <div className="w-12 h-12 bg-blue-600 text-white font-bold rounded-xl flex items-center justify-center text-xl shadow-xs shrink-0 group-hover:scale-105 transition-transform">
+                      ⚡
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-black text-amber-400 tracking-wider uppercase bg-amber-400/15 px-2 py-0.5 rounded-sm">
+                          Sponsored Alert
+                        </span>
+                        <span className="text-xs text-blue-200 hidden sm:inline font-medium">Top Career Opportunity</span>
+                      </div>
+                      <h4 className="text-sm sm:text-base font-bold text-white truncate leading-tight mt-1">
+                        Prepare for Upcoming Govt &amp; Central Exams 2026
+                      </h4>
+                      <p className="text-xs text-slate-300 hidden md:block truncate mt-1">
+                        Access 1000+ daily mock tests, verified syllabus &amp; immediate cut-off analysis.
+                      </p>
+                    </div>
+                  </div>
+                  <Link
+                    href="/mock-tests"
+                    className="shrink-0 bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs sm:text-sm font-bold px-4 py-2.5 sm:px-5 sm:py-2.5 rounded-lg shadow-xs transition whitespace-nowrap text-center cursor-pointer z-10"
+                  >
+                    Free Practice &rarr;
+                  </Link>
+
+                  {/* Subtle Background Accent */}
+                  <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-gradient-to-l from-blue-600/10 to-transparent pointer-events-none" />
+                </div>
+              </DynamicAdSlot>
+            </div>
+
             {loading ? (
               <div className="space-y-4 sm:space-y-5 animate-pulse" aria-busy="true" aria-label="Loading article content">
                 {/* 1. Title Skeleton */}
@@ -1192,10 +2001,10 @@ export default function SingleArticlePage({ initialData = null }) {
                 </div>
 
                 {/* 3. Disclaimer Box Skeleton */}
-                <div className="h-14 bg-amber-50/70 border border-amber-200/60 rounded-lg w-full" />
+                <div className="hidden sm:block h-14 bg-amber-50/70 border border-amber-200/60 rounded-lg w-full" />
 
                 {/* 4. Featured Banner Image Skeleton (Matches exact banner aspect ratio & height) */}
-                <div className="w-full aspect-[16/9] sm:aspect-[21/9] md:aspect-[2/1] max-h-[460px] min-h-[200px] sm:min-h-[260px] md:min-h-[320px] bg-slate-200/80 rounded-xl border border-slate-200" />
+                <div className="w-full aspect-[16/9] sm:aspect-[21/9] md:aspect-[2/1] max-h-[460px] min-h-[170px] sm:min-h-[260px] md:min-h-[320px] bg-slate-200/80 rounded-xl border border-slate-200" />
 
                 {/* 5. Social Share Bar Skeleton */}
                 <div className="h-11 bg-slate-100/90 border border-slate-200/60 rounded-lg w-full flex items-center px-3 gap-2">
@@ -1226,15 +2035,84 @@ export default function SingleArticlePage({ initialData = null }) {
                 </div>
               </div>
             ) : article ? (
-              <article className="space-y-3 sm:space-y-4 md:space-y-5" onClick={handleArticleContentClick}>
+              <article className="space-y-3 sm:space-y-4 md:space-y-3" onClick={handleArticleContentClick}>
 
                 {/* 2. Article Main Title */}
-                <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-slate-900 leading-snug sm:leading-tight">
+                <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-slate-900 leading-snug sm:leading-tight" title={article.title}>
                   {article.title}
                 </h1>
 
-                {/* 3. Byline Meta: Author, Category, Posted Date & Status */}
-                <div className="flex flex-wrap items-center gap-x-2 sm:gap-x-2.5 gap-y-1 text-xs sm:text-sm text-slate-600 font-normal">
+                {/* 3. Byline Meta: Mobile View (< sm) */}
+                <div className="sm:hidden flex flex-col gap-2 py-1 text-xs border-b border-slate-100 pb-2.5">
+                  {/* Top Row: Author & Posted Date (Left), Last Date / Deadline Badge (Right) */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-slate-600 min-w-0">
+                      <span className="shrink-0 text-slate-400">By</span>
+                      <Link
+                        href={`/author/${encodeURIComponent(
+                          (typeof article.author === 'object'
+                            ? article.author.slug || article.author.nicename || article.author.name
+                            : article.author) || 'DigitalDeepak'
+                        )}`}
+                        className="font-bold text-slate-900 hover:text-blue-600 transition truncate max-w-[130px]"
+                        title={typeof article.author === 'object' ? article.author.name : article.author}
+                      >
+                        {typeof article.author === 'object' ? article.author.name : article.author}
+                      </Link>
+                      <span className="text-slate-300">•</span>
+                      <span className="shrink-0 text-slate-500">{article.date}</span>
+                    </div>
+
+                    {article.lastDate && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/80 shrink-0">
+                        <Clock className="w-3 h-3 text-rose-500 shrink-0" />
+                        <span>{isJobPage ? 'Last Date:' : 'Status:'} {article.lastDate}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Bottom Row: Department / Category & State Badge */}
+                  <div className="flex items-center justify-between gap-2 min-w-0 text-[11.5px]">
+                    <div className="flex items-center gap-1 min-w-0 flex-1">
+                      <Building className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span className="text-slate-400 shrink-0">In</span>
+                      {isJobPage ? (
+                        <DepartmentLink
+                          job={article}
+                          showInPrefix={false}
+                          className="text-slate-900 font-bold hover:text-blue-600 transition truncate"
+                          maxWidth="max-w-[260px]"
+                          style={{ maxWidth: '100%' }}
+                        />
+                      ) : (
+                        <span className="inline-flex items-center truncate text-slate-900 font-bold">
+                          {isAdmitCardPage ? (
+                            <Link href="/admit-cards" className="hover:text-blue-600 transition">
+                              Admit Card
+                            </Link>
+                          ) : isResultPage ? (
+                            <Link href="/results" className="hover:text-blue-600 transition">
+                              Result
+                            </Link>
+                          ) : (
+                            <Link href={article.categorySlug ? `/category/${article.categorySlug}` : '/category/articles'} className="hover:text-blue-600 transition truncate">
+                              {(typeof article.category === 'object' ? article.category.name : article.category) || 'Articles'}
+                            </Link>
+                          )}
+                        </span>
+                      )}
+                    </div>
+
+                    {article.state && !isPlaceholderString(article.state) && (
+                      <span className="shrink-0 text-[10px] font-semibold bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">
+                        <StateLink state={article.state} dept={article.dept} fallback={article.state} />
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* 3. Byline Meta: Desktop View (>= sm) */}
+                <div className="hidden sm:flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-sm text-slate-600 font-normal">
                   <span className="inline-flex items-center">
                     By&nbsp;
                     <Link
@@ -1244,63 +2122,82 @@ export default function SingleArticlePage({ initialData = null }) {
                           : article.author) || 'DigitalDeepak'
                       )}`}
                       className="font-bold text-slate-900 hover:text-blue-600 hover:underline transition"
+                      title={typeof article.author === 'object' ? article.author.name : article.author}
                     >
                       {typeof article.author === 'object' ? article.author.name : article.author}
                     </Link>
                   </span>
+
                   <span className="text-slate-300 select-none">•</span>
+
                   {isJobPage ? (
                     <DepartmentLink
                       job={article}
                       showInPrefix={true}
                       prefixText="In "
-                      className="text-slate-900 font-bold underline decoration-slate-300 hover:text-blue-600 transition"
-                      maxWidth="max-w-[180px] sm:max-w-[240px] md:max-w-[300px]"
-                      style={{ maxWidth: '280px' }}
+                      className="text-slate-900 font-bold hover:text-blue-600 hover:underline transition"
+                      maxWidth="max-w-[240px] md:max-w-[320px] lg:max-w-[380px]"
+                      style={{ maxWidth: '380px' }}
                     />
                   ) : (
                     <span className="inline-flex items-center">
                       In&nbsp;
                       {isAdmitCardPage ? (
-                        <Link href="/admit-cards" className="text-slate-900 font-bold underline decoration-slate-300 hover:text-blue-600 transition">
+                        <Link href="/admit-cards" className="text-slate-900 font-bold hover:text-blue-600 hover:underline transition">
                           Admit Card
                         </Link>
                       ) : isResultPage ? (
-                        <Link href="/results" className="text-slate-900 font-bold underline decoration-slate-300 hover:text-blue-600 transition">
+                        <Link href="/results" className="text-slate-900 font-bold hover:text-blue-600 hover:underline transition">
                           Result
                         </Link>
                       ) : (
-                        <Link href={article.categorySlug ? `/category/${article.categorySlug}` : '/category/articles'} className="text-slate-900 font-bold underline decoration-slate-300 hover:text-blue-600 transition">
+                        <Link href={article.categorySlug ? `/category/${article.categorySlug}` : '/category/articles'} className="text-slate-900 font-bold hover:text-blue-600 hover:underline transition">
                           {(typeof article.category === 'object' ? article.category.name : article.category) || 'Articles'}
                         </Link>
                       )}
                     </span>
                   )}
+
                   <span className="text-slate-300 select-none">•</span>
+
                   <span className="inline-flex items-center whitespace-nowrap">
                     Posted:&nbsp;<strong className="font-bold text-slate-900">{article.date}</strong>
                   </span>
+
                   {article.lastDate && (
-                    <span className="inline-flex items-center whitespace-nowrap">
-                      <span className="text-slate-300 mr-2 select-none">•</span>
-                      Status:&nbsp;<strong className="font-bold text-slate-900">{article.lastDate}</strong>
-                    </span>
+                    <>
+                      <span className="text-slate-300 select-none">•</span>
+                      <span className="inline-flex items-center whitespace-nowrap">
+                        {isJobPage ? 'Last Date:' : 'Status:'}&nbsp;<strong className="font-bold text-slate-900">{article.lastDate}</strong>
+                      </span>
+                    </>
+                  )}
+
+                  {article.state && !isPlaceholderString(article.state) && (
+                    <>
+                      <span className="text-slate-300 select-none">•</span>
+                      <span className="inline-flex items-center whitespace-nowrap text-slate-700 font-medium">
+                        <StateLink state={article.state} dept={article.dept} fallback={article.state} />
+                      </span>
+                    </>
                   )}
                 </div>
 
-                {/* 4. Official Disclaimer Box */}
-                <div className="w-full p-2.5 sm:p-3.5 bg-[#fef9ed] border border-[#f5dfb8] rounded-lg text-xs text-[#8a5314] leading-relaxed">
+                {/* 4. Official Disclaimer Box (Visible on desktop/tablet, placed at bottom on mobile responsiveness) */}
+                {/* <div className="hidden sm:block w-full p-2.5 sm:p-3.5 bg-[#fef9ed] border border-[#f5dfb8] rounded-lg text-xs text-[#8a5314] leading-relaxed">
                   <strong className="font-semibold">Disclaimer:</strong> The content shown on this page related to government jobs, admit cards and results is either sourced from various internet portals or directly from official government websites. We do not claim any affiliation or authority over this content. It is solely for information providing purposes.
-                </div>
+                </div> */}
 
-                {/* 5. Featured Banner Image (if available) - Reserved Aspect Ratio to prevent CLS */}
+                {/* 5. Featured Banner Image (if available) - Prevent cutting / no object-cover */}
                 {article.image && (
-                  <div className="w-full my-2 sm:my-3.5 relative overflow-hidden rounded-xl border border-slate-200/90 bg-slate-100 shadow-2xs aspect-[16/9] sm:aspect-[21/9] md:aspect-[2/1] max-h-[460px] min-h-[200px] sm:min-h-[260px] md:min-h-[320px]">
+                  <div className="w-full my-2 sm:my-3.5 relative overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50 shadow-2xs flex items-center justify-center">
                     {/* Background Shimmer Placeholder while downloading */}
-                    <div
-                      className="absolute inset-0 bg-gradient-to-r from-slate-100 via-slate-200/70 to-slate-100 animate-pulse pointer-events-none"
-                      aria-hidden="true"
-                    />
+                    {!isBannerLoaded && (
+                      <div
+                        className="w-full aspect-[16/9] bg-gradient-to-r from-slate-100 via-slate-200/70 to-slate-100 animate-pulse pointer-events-none absolute inset-0"
+                        aria-hidden="true"
+                      />
+                    )}
                     <img
                       src={article.image}
                       alt={article.title}
@@ -1308,7 +2205,8 @@ export default function SingleArticlePage({ initialData = null }) {
                       fetchPriority="high"
                       decoding="async"
                       onLoad={() => setIsBannerLoaded(true)}
-                      className="w-full h-full h-cover max-h-[440px] relative z-10"
+                      title={article.title}
+                      className="w-full h-auto max-h-[520px] object-contain relative z-10"
                       onError={(e) => {
                         setIsBannerLoaded(true);
                         if (!e.currentTarget.dataset.fallback) {
@@ -1421,7 +2319,7 @@ export default function SingleArticlePage({ initialData = null }) {
                       {article.resultDetails.description ? (
                         <div
                           className="article-raw-html text-slate-700 text-base leading-relaxed space-y-3 font-normal"
-                          dangerouslySetInnerHTML={{ __html: article.resultDetails.description }}
+                          dangerouslySetInnerHTML={{ __html: wrapArticleTablesHtml(article.resultDetails.description) }}
                         />
                       ) : (
                         <p className="text-slate-700 text-base leading-relaxed">
@@ -1531,15 +2429,15 @@ export default function SingleArticlePage({ initialData = null }) {
                                       Official Website
                                     </th>
                                     <td className="p-3.5 font-medium text-blue-600">
-                                      {unlockedUrls[article.resultDetails.officialWebsite] ? (
+                                      {isUrlUnlocked(article.resultDetails.officialWebsite) ? (
                                         <a
                                           href={article.resultDetails.officialWebsite}
                                           target="_blank"
                                           rel="noreferrer"
-                                          className="inline-flex items-center gap-1.5 font-medium text-blue-600 hover:text-blue-800 hover:underline break-all"
+                                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 hover:text-blue-900 border border-blue-200/90 rounded-md text-xs sm:text-sm font-semibold transition cursor-pointer shadow-2xs group"
                                         >
-                                          <span>{article.resultDetails.officialWebsite}</span>
-                                          <ExternalLink className="w-3.5 h-3.5 shrink-0 text-blue-500" />
+                                          <span>Visit Official Website</span>
+                                          <ExternalLink className="w-3.5 h-3.5 shrink-0 transition-transform group-hover:translate-x-0.5 text-blue-600" />
                                         </a>
                                       ) : (
                                         <button
@@ -1572,58 +2470,62 @@ export default function SingleArticlePage({ initialData = null }) {
                       </h2>
 
                       {/* Clean In-Content Ad Frame */}
-                      <div className="my-4 p-4 sm:p-5 bg-gradient-to-r from-slate-50 to-blue-50/40 border border-slate-200/90 rounded-lg flex flex-col sm:flex-row items-center justify-between gap-4">
-                        <div className="space-y-1">
-                          <span className="text-[10px] font-bold text-blue-600 uppercase tracking-widest bg-blue-100 px-2 py-0.5 rounded">
-                            Official Exam Portal
-                          </span>
-                          <h4 className="text-sm font-bold text-slate-800">
-                            {article.isResult ? 'Download Scorecard & Merit List PDF Online' : 'Download Hall Ticket / Admit Card Online'}
-                          </h4>
-                          <p className="text-xs text-slate-600">
-                            Keep your registration number and DOB ready for quick access.
-                          </p>
+                      <DynamicAdSlot slotKey="article_in_content" dimensions="728 x 90" minHeight="90px">
+                        <div className="my-4 p-4 sm:p-5 bg-gradient-to-r from-slate-50 to-blue-50/40 border border-slate-200/90 rounded-lg flex flex-col sm:flex-row items-center justify-between gap-4">
+                          <div className="space-y-1">
+                            <span className="text-[10px] font-bold text-blue-600 uppercase tracking-widest bg-blue-100 px-2 py-0.5 rounded">
+                              Official Exam Portal
+                            </span>
+                            <h4 className="text-sm font-bold text-slate-800">
+                              {article.isResult ? 'Download Scorecard & Merit List PDF Online' : 'Download Hall Ticket / Admit Card Online'}
+                            </h4>
+                            <p className="text-xs text-slate-600">
+                              Keep your registration number and DOB ready for quick access.
+                            </p>
+                          </div>
+                          {article.resultDetails.downUrl && isUrlUnlocked(article.resultDetails.downUrl) ? (
+                            <a
+                              href={article.resultDetails.downUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="shrink-0 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs px-4 py-2 rounded shadow-2xs transition"
+                            >
+                              Learn More →
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInternalLinkModal({
+                                  isOpen: true,
+                                  targetUrl: article.resultDetails.downUrl || '#',
+                                  targetWindow: '_blank',
+                                })
+                              }
+                              className="shrink-0 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs px-4 py-2 rounded shadow-2xs transition cursor-pointer"
+                            >
+                              Learn More →
+                            </button>
+                          )}
                         </div>
-                        {article.resultDetails.downUrl && unlockedUrls[article.resultDetails.downUrl] ? (
-                          <a
-                            href={article.resultDetails.downUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="shrink-0 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs px-4 py-2 rounded shadow-2xs transition"
-                          >
-                            Learn More →
-                          </a>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setInternalLinkModal({
-                                isOpen: true,
-                                targetUrl: article.resultDetails.downUrl || '#',
-                                targetWindow: '_blank',
-                              })
-                            }
-                            className="shrink-0 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs px-4 py-2 rounded shadow-2xs transition cursor-pointer"
-                          >
-                            Learn More →
-                          </button>
-                        )}
-                      </div>
+                      </DynamicAdSlot>
 
                       {/* Steps List */}
-                      {article.resultDetails.instDownItems && article.resultDetails.instDownItems.length > 0 ? (
-                        <ol className="list-decimal pl-5 space-y-2.5 text-sm sm:text-base text-slate-700 font-normal leading-relaxed">
-                          {article.resultDetails.instDownItems.map((step, idx) => (
-                            <li key={idx} className="pl-1">
-                              {step}
-                            </li>
-                          ))}
-                        </ol>
-                      ) : article.resultDetails.instDown ? (
+                      {article.resultDetails.instDown ? (
                         <div
                           className="article-raw-html text-slate-700 text-sm sm:text-base leading-relaxed space-y-2 font-normal"
-                          dangerouslySetInnerHTML={{ __html: article.resultDetails.instDown }}
+                          dangerouslySetInnerHTML={{ __html: wrapArticleTablesHtml(article.resultDetails.instDown) }}
                         />
+                      ) : article.resultDetails.instDownItems && article.resultDetails.instDownItems.length > 0 ? (
+                        <ol className="list-decimal pl-5 space-y-2.5 text-sm sm:text-base text-slate-700 font-normal leading-relaxed">
+                          {article.resultDetails.instDownItems.map((step, idx) => (
+                            <li
+                              key={idx}
+                              className="pl-1"
+                              dangerouslySetInnerHTML={{ __html: step }}
+                            />
+                          ))}
+                        </ol>
                       ) : (
                         <ol className="list-decimal pl-5 space-y-2.5 text-sm sm:text-base text-slate-700 font-normal leading-relaxed">
                           <li className="pl-1">Visit the official {article.resultDetails.deptName || 'recruitment'} website.</li>
@@ -1651,7 +2553,7 @@ export default function SingleArticlePage({ initialData = null }) {
                           onClick={() => {
                             const target = article.resultDetails.downUrl || article.resultDetails.officialWebsite || '';
                             if (!target) return;
-                            if (unlockedUrls[target]) {
+                            if (isUrlUnlocked(target)) {
                               window.open(target, '_blank', 'noopener,noreferrer');
                             } else {
                               setInternalLinkModal({
@@ -1661,7 +2563,7 @@ export default function SingleArticlePage({ initialData = null }) {
                               });
                             }
                           }}
-                          className="inline-block bg-[#ffc107] hover:bg-[#ffb300] active:scale-95 text-slate-900 font-bold text-sm sm:text-base px-8 py-3 rounded-lg shadow-md hover:shadow-lg transition duration-200 cursor-pointer"
+                          className="inline-block w-full sm:w-auto bg-[#ffc107] hover:bg-[#ffb300] active:scale-95 text-slate-900 font-bold text-sm sm:text-base px-8 py-3 rounded-lg shadow-md hover:shadow-lg transition duration-200 cursor-pointer"
                         >
                           {article.isResult ? 'View Result' : (article.isAdmitCard ? 'Download Admit Card' : 'Click Here')}
                         </button>
@@ -1674,19 +2576,21 @@ export default function SingleArticlePage({ initialData = null }) {
                         Details Mentioned in {formatExamHeading(article.resultDetails.examName, article.isResult ? 'Result' : 'Admit Card')}
                       </h2>
 
-                      {article.resultDetails.instImplItems && article.resultDetails.instImplItems.length > 0 ? (
-                        <ul className="list-disc pl-5 space-y-2.5 text-sm sm:text-base text-slate-700 font-normal leading-relaxed">
-                          {article.resultDetails.instImplItems.map((point, idx) => (
-                            <li key={idx} className="pl-1">
-                              {point}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : article.resultDetails.instImpl ? (
+                      {article.resultDetails.instImpl ? (
                         <div
                           className="article-raw-html text-slate-700 text-sm sm:text-base leading-relaxed space-y-2 font-normal"
-                          dangerouslySetInnerHTML={{ __html: article.resultDetails.instImpl }}
+                          dangerouslySetInnerHTML={{ __html: wrapArticleTablesHtml(article.resultDetails.instImpl) }}
                         />
+                      ) : article.resultDetails.instImplItems && article.resultDetails.instImplItems.length > 0 ? (
+                        <ul className="list-disc pl-5 space-y-2.5 text-sm sm:text-base text-slate-700 font-normal leading-relaxed">
+                          {article.resultDetails.instImplItems.map((point, idx) => (
+                            <li
+                              key={idx}
+                              className="pl-1"
+                              dangerouslySetInnerHTML={{ __html: point }}
+                            />
+                          ))}
+                        </ul>
                       ) : (
                         <ul className="list-disc pl-5 space-y-2.5 text-sm sm:text-base text-slate-700 font-normal leading-relaxed">
                           {article.isAdmitCard ? (
@@ -1711,26 +2615,7 @@ export default function SingleArticlePage({ initialData = null }) {
                     </div>
 
                     {/* SECTION 6: FAQS */}
-                    {article.resultDetails.faqItems && article.resultDetails.faqItems.length > 0 && (
-                      <div className="pt-3 space-y-4">
-                        <h2 className="text-xl sm:text-2xl font-bold text-slate-900 border-b border-slate-100 pb-2">
-                          Frequently Asked Questions (FAQs)
-                        </h2>
-
-                        <div className="space-y-4">
-                          {article.resultDetails.faqItems.map((faq, idx) => (
-                            <div key={idx} className="space-y-1">
-                              <p className="font-bold text-slate-900 text-sm sm:text-base">
-                                Q{idx + 1}. {faq.question}
-                              </p>
-                              <p className="text-slate-700 text-sm sm:text-base leading-relaxed font-normal">
-                                Answer: {faq.answer}
-                              </p>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                    <FaqAccordion faqs={article.faqs && article.faqs.length > 0 ? article.faqs : article.resultDetails?.faqItems} />
 
                   </div>
                 ) : (
@@ -1738,15 +2623,77 @@ export default function SingleArticlePage({ initialData = null }) {
                   /* 7. GENERAL / JOB ARTICLE VIEW */
                   /* ========================================================================= */
                   <div className="w-full text-slate-700 text-sm sm:text-base leading-relaxed space-y-4 font-normal">
-                    {article.content ? (
-                      <div
-                        className="article-raw-html w-full text-slate-700 text-sm sm:text-base leading-relaxed space-y-4"
-                        dangerouslySetInnerHTML={{ __html: article.content }}
-                      />
-                    ) : null}
+                    {article.content ? (() => {
+                      const jobIntroSplit = isJobPage ? splitJobIntroSection(article.content) : null;
+                      const jobIntroKey = slug || pathname || article.title || 'job-intro';
+                      const isJobIntroExpanded = expandedJobIntroKey === jobIntroKey;
+
+                      if (isJobPage && jobIntroSplit?.canCollapse) {
+                        return (
+                          <div className="w-full space-y-4">
+                            <div>
+                              <div className="relative">
+                                <div
+                                  className={`article-raw-html w-full text-slate-700 text-sm sm:text-base leading-relaxed transition-all duration-200 ${!isJobIntroExpanded ? 'max-h-[6.5rem] sm:max-h-[7rem] overflow-hidden' : ''
+                                    }`}
+                                  dangerouslySetInnerHTML={{ __html: wrapArticleTablesHtml(jobIntroSplit.introHtml) }}
+                                />
+                                {!isJobIntroExpanded && (
+                                  <div
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-white via-white/85 to-transparent"
+                                  />
+                                )}
+                              </div>
+                              <div className="mt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedJobIntroKey(isJobIntroExpanded ? null : jobIntroKey)}
+                                  aria-expanded={isJobIntroExpanded}
+                                  className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-[#0b63b6] hover:text-[#083e75] hover:underline cursor-pointer focus:outline-none transition-colors"
+                                >
+                                  <span>{isJobIntroExpanded ? 'Read Less' : 'Read More'}</span>
+                                  {isJobIntroExpanded ? (
+                                    <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                                  ) : (
+                                    <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+
+                            {jobIntroSplit.restHtml && (
+                              <div
+                                className="article-raw-html w-full text-slate-700 text-sm sm:text-base leading-relaxed space-y-4"
+                                dangerouslySetInnerHTML={{ __html: wrapArticleTablesHtml(jobIntroSplit.restHtml) }}
+                              />
+                            )}
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="w-full space-y-4">
+                          {isBlogOnlyPage && blogTocData.items.length > 0 && (
+                            <BlogTableOfContents
+                              key={slug || pathname || 'blog-toc'}
+                              items={blogTocData.items}
+                            />
+                          )}
+                          <div
+                            className="article-raw-html w-full text-slate-700 text-sm sm:text-base leading-relaxed space-y-4"
+                            dangerouslySetInnerHTML={{
+                              __html: wrapArticleTablesHtml(
+                                isBlogOnlyPage ? blogTocData.html : article.content
+                              ),
+                            }}
+                          />
+                        </div>
+                      );
+                    })() : null}
 
                     {/* Job Highlights Table for Job Articles */}
-                    {article.isJob && article.jobDetails && !article.content?.includes('<table') && (
+                    {article.isJob && article.jobDetails && (article.layoutVersion >= 2 || !article.content?.includes('<table')) && (
                       (() => {
                         const hasHighlights = (
                           isValidTableValue(article.jobDetails.postName) ||
@@ -1759,7 +2706,8 @@ export default function SingleArticlePage({ initialData = null }) {
                           isValidTableValue(article.jobDetails.minAge) ||
                           isValidTableValue(article.jobDetails.maxAge) ||
                           isValidTableValue(article.jobDetails.officialLink) ||
-                          isValidTableValue(article.jobDetails.applyLink)
+                          isValidTableValue(article.jobDetails.applyLink) ||
+                          (article.customOverviewRows && article.customOverviewRows.length > 0)
                         );
                         if (!hasHighlights) return null;
 
@@ -1831,7 +2779,7 @@ export default function SingleArticlePage({ initialData = null }) {
                                     <tr className="hover:bg-slate-50">
                                       <th className="p-3 bg-slate-50 font-semibold text-slate-700 border-r border-slate-200">Notification Release Link</th>
                                       <td className="p-3 font-medium text-blue-600">
-                                        {unlockedUrls[article.jobDetails.officialLink] ? (
+                                        {isUrlUnlocked(article.jobDetails.officialLink) ? (
                                           <a
                                             href={article.jobDetails.officialLink}
                                             target="_blank"
@@ -1862,7 +2810,7 @@ export default function SingleArticlePage({ initialData = null }) {
                                     <tr className="hover:bg-slate-50">
                                       <th className="p-3 bg-slate-50 font-semibold text-slate-700 border-r border-slate-200">Direct Online Application Link</th>
                                       <td className="p-3 font-medium text-blue-600">
-                                        {unlockedUrls[article.jobDetails.applyLink] ? (
+                                        {isUrlUnlocked(article.jobDetails.applyLink) ? (
                                           <a
                                             href={article.jobDetails.applyLink}
                                             target="_blank"
@@ -1889,6 +2837,28 @@ export default function SingleArticlePage({ initialData = null }) {
                                       </td>
                                     </tr>
                                   )}
+                                  {Array.isArray(article.customOverviewRows) &&
+                                    article.customOverviewRows.map((cRow, cIdx) => (
+                                      <tr key={`custom-ov-${cIdx}`} className="hover:bg-slate-50">
+                                        <th className="p-3 bg-slate-50 font-semibold text-slate-700 border-r border-slate-200">
+                                          {cRow.label}
+                                        </th>
+                                        <td className="p-3 font-normal text-slate-900">
+                                          {cRow.url ? (
+                                            <a
+                                              href={formatExternalUrl(cRow.url)}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              className="font-medium text-blue-600 hover:underline"
+                                            >
+                                              {cRow.value || 'Click here'}
+                                            </a>
+                                          ) : (
+                                            cRow.value
+                                          )}
+                                        </td>
+                                      </tr>
+                                    ))}
                                 </tbody>
                               </table>
                             </div>
@@ -1896,6 +2866,174 @@ export default function SingleArticlePage({ initialData = null }) {
                         );
                       })()
                     )}
+
+                    {/* Dynamic Ad Space directly after Job Highlights / Overview Table (for both New & Earlier Jobs) */}
+                    {article.isJob && (
+                      <div className="my-5">
+                        <DynamicAdSlot slotKey="job_after_highlights" dimensions="728 x 90" minHeight="90px">
+                          <div className="w-full min-h-[90px] bg-gradient-to-r from-[#0b2a52] via-[#0b63b6] to-[#0b3c7a] text-white rounded-md p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 border border-blue-900/30 shadow-2xs">
+                            <div className="space-y-0.5 text-center sm:text-left">
+                              <div className="flex items-center justify-center sm:justify-start gap-2">
+                                <span className="bg-amber-400 text-slate-950 font-bold text-[10px] px-1.5 py-0.5 rounded">
+                                  MOCK TESTS
+                                </span>
+                                <span className="font-bold text-sm sm:text-base text-white">
+                                  Prepare Smarter with All-India Test Series
+                                </span>
+                              </div>
+                              <p className="text-xs text-blue-100">
+                                Attempt latest pattern online mock tests &amp; track your All-India rank
+                              </p>
+                            </div>
+                            <Link
+                              href="/mock-tests"
+                              className="shrink-0 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs px-4 py-2 rounded transition-colors"
+                            >
+                              Explore Tests →
+                            </Link>
+                          </div>
+                        </DynamicAdSlot>
+                      </div>
+                    )}
+
+                    {/* Recommended Mock Test Directories Slider (Light Yellow Box, for both New & Earlier Jobs) */}
+                    {article.isJob && article.mockTestDirectories?.length > 0 && (
+                      <MockTestDirectoriesSlider directories={article.mockTestDirectories} />
+                    )}
+
+                    {article.isJob && article.layoutVersion >= 2 ? (
+                      /* NEW JOB LAYOUT (3 Editors, No Hardcoded Eligibility/Fees/PayScale Headings) */
+                      <div className="space-y-5">
+                        {article.bodySection1 ? (
+                          <div
+                            className="article-raw-html w-full text-slate-700 text-sm sm:text-base leading-relaxed space-y-4 font-normal"
+                            dangerouslySetInnerHTML={{
+                              __html: wrapArticleTablesHtml(article.bodySection1),
+                            }}
+                          />
+                        ) : null}
+
+                        {Array.isArray(article.ctaLinks) && article.ctaLinks.length > 0 ? (
+                          <div className="my-5 space-y-3">
+                            {article.ctaLinks.map((lnk, lIdx) => (
+                              <a
+                                key={`cta-${lIdx}`}
+                                href={formatExternalUrl(lnk.url)}
+                                target={lnk.open_in_new_tab !== false ? '_blank' : '_self'}
+                                rel={lnk.open_in_new_tab !== false ? 'noreferrer noopener' : undefined}
+                                className="block w-full text-center bg-[#1665d8] hover:bg-[#1254b5] text-white font-bold text-sm sm:text-base px-5 py-3 rounded-lg shadow-xs transition-colors"
+                              >
+                                {lnk.label}
+                              </a>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {article.bodySection2 ? (
+                          <div
+                            className="article-raw-html w-full text-slate-700 text-sm sm:text-base leading-relaxed space-y-4 font-normal"
+                            dangerouslySetInnerHTML={{
+                              __html: wrapArticleTablesHtml(article.bodySection2),
+                            }}
+                          />
+                        ) : null}
+                      </div>
+                    ) : (
+                      <>
+                        {/* Eligibility Criteria Section (Earlier Jobs Only) */}
+                        {(() => {
+                          const eligContent = article.eligibility || article.jobDetails?.eligibility;
+                          if (!eligContent || !String(eligContent).trim() || isPlaceholderString(eligContent)) return null;
+                          if (article.content && (article.content.includes(eligContent) || /Eligibility\s*Criteria/i.test(article.content))) return null;
+
+                          const str = String(eligContent).trim();
+                          const hasHeading = /<h[1-6][^>]*>\s*Eligibility/i.test(str);
+
+                          return (
+                            <div className="my-6 space-y-2">
+                              {!hasHeading && (
+                                <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+                                  Eligibility Criteria:
+                                </h2>
+                              )}
+                              {/<[a-z][\s\S]*>/i.test(str) ? (
+                                <div
+                                  className="article-raw-html text-slate-700 text-sm sm:text-base leading-relaxed space-y-2 font-normal"
+                                  dangerouslySetInnerHTML={{ __html: wrapArticleTablesHtml(str) }}
+                                />
+                              ) : (
+                                <div className="text-slate-700 text-sm sm:text-base leading-relaxed font-normal whitespace-pre-line">
+                                  <p>{str}</p>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+
+                        {/* Application Fees Section */}
+                        {(() => {
+                          const feeContent = article.applicationFee || article.jobDetails?.applicationFee;
+                          if (!feeContent || !String(feeContent).trim() || isPlaceholderString(feeContent)) return null;
+                          if (article.content && (article.content.includes(feeContent) || /Application\s*Fees?/i.test(article.content))) return null;
+
+                          const str = String(feeContent).trim();
+                          const hasHeading = /<h[1-6][^>]*>\s*Application\s*Fee/i.test(str);
+
+                          return (
+                            <div className="my-6 space-y-2">
+                              {!hasHeading && (
+                                <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+                                  Application Fees:
+                                </h2>
+                              )}
+                              {/<[a-z][\s\S]*>/i.test(str) ? (
+                                <div
+                                  className="article-raw-html text-slate-700 text-sm sm:text-base leading-relaxed space-y-2 font-normal"
+                                  dangerouslySetInnerHTML={{ __html: wrapArticleTablesHtml(str) }}
+                                />
+                              ) : (
+                                <div className="text-slate-700 text-sm sm:text-base leading-relaxed font-normal whitespace-pre-line">
+                                  <p>{str}</p>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+
+                        {/* Pay Scale Section */}
+                        {(() => {
+                          const salaryContent = article.salary || article.jobDetails?.salary;
+                          if (!salaryContent || !String(salaryContent).trim() || isPlaceholderString(salaryContent)) return null;
+                          if (article.content && (article.content.includes(salaryContent) || /(Pay\s*Scale|Salary\s*Structure)/i.test(article.content))) return null;
+
+                          const str = String(salaryContent).trim();
+                          const hasHeading = /<h[1-6][^>]*>\s*(Pay\s*Scale|Salary)/i.test(str);
+
+                          return (
+                            <div className="my-6 space-y-2">
+                              {!hasHeading && (
+                                <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+                                  Pay Scale:
+                                </h2>
+                              )}
+                              {/<[a-z][\s\S]*>/i.test(str) ? (
+                                <div
+                                  className="article-raw-html text-slate-700 text-sm sm:text-base leading-relaxed space-y-2 font-normal"
+                                  dangerouslySetInnerHTML={{ __html: wrapArticleTablesHtml(str) }}
+                                />
+                              ) : (
+                                <div className="text-slate-700 text-sm sm:text-base leading-relaxed font-normal whitespace-pre-line">
+                                  <p>{str}</p>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </>
+                    )}
+
+                    {/* FAQ Accordion for Jobs & Articles */}
+                    <FaqAccordion faqs={article.faqs} />
                   </div>
                 )}
 
@@ -1944,25 +3082,27 @@ export default function SingleArticlePage({ initialData = null }) {
                 </div>
 
                 {/* 9. AddressGuru / Free Classified Banner Ad Space */}
-                <div className="my-6 w-full bg-gradient-to-r from-slate-900 via-purple-950 to-slate-900 text-white rounded-md p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm border border-purple-900/40">
-                  <div className="space-y-1 text-center sm:text-left">
-                    <div className="flex items-center justify-center sm:justify-start space-x-2">
-                      <span className="bg-amber-400 text-slate-950 font-bold text-[10px] px-2 py-0.5 rounded">FREE</span>
-                      <span className="font-bold text-sm sm:text-base tracking-wide text-white">www.addressguru.in</span>
+                <DynamicAdSlot slotKey="article_bottom_banner" dimensions="728 x 90" minHeight="90px">
+                  <div className="my-6 w-full min-h-[90px] bg-gradient-to-r from-slate-900 via-purple-950 to-slate-900 text-white rounded-md p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm border border-purple-900/40">
+                    <div className="space-y-1 text-center sm:text-left">
+                      <div className="flex items-center justify-center sm:justify-start space-x-2">
+                        <span className="bg-amber-400 text-slate-950 font-bold text-[10px] px-2 py-0.5 rounded">FREE</span>
+                        <span className="font-bold text-sm sm:text-base tracking-wide text-white">www.addressguru.in</span>
+                      </div>
+                      <p className="text-xs text-purple-200">
+                        FREE CLASSIFIED INDIA • POST FREE AD • LOCAL DIRECTORY
+                      </p>
                     </div>
-                    <p className="text-xs text-purple-200">
-                      FREE CLASSIFIED INDIA • POST FREE AD • LOCAL DIRECTORY
-                    </p>
+                    <a
+                      href="https://addressguru.in"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs px-5 py-2.5 rounded shadow transition"
+                    >
+                      POST FREE AD →
+                    </a>
                   </div>
-                  <a
-                    href="https://addressguru.in"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs px-5 py-2.5 rounded shadow transition"
-                  >
-                    POST FREE AD →
-                  </a>
-                </div>
+                </DynamicAdSlot>
 
                 {/* 10. Share this Post Box with Circular Buttons & Discover More */}
                 <div className="my-6 space-y-3">
@@ -2143,30 +3283,19 @@ export default function SingleArticlePage({ initialData = null }) {
                         );
                       })()}
 
-                      {/* Social Media & Contact Links Row */}
-                      {typeof article.author === 'object' && (article.author.website || article.author.twitter || article.author.facebook || article.author.instagram || article.author.linkedin || article.author.youtube) && (
+                      {/* Social Media & Contact Links Row (LinkedIn & Facebook only) */}
+                      {typeof article.author === 'object' && (article.author.linkedin || article.author.facebook) && (
                         <div className="flex items-center justify-center sm:justify-start gap-2 pt-1.5 flex-wrap">
-                          {article.author.website && (
+                          {article.author.linkedin && (
                             <a
-                              href={formatSocialUrl('website', article.author.website)}
+                              href={formatSocialUrl('linkedin', article.author.linkedin)}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="w-7 h-7 rounded-lg bg-white hover:bg-blue-50 text-slate-500 hover:text-blue-600 border border-slate-200 shadow-2xs flex items-center justify-center transition hover:scale-110"
-                              title="Official Website"
-                            >
-                              <Globe className="w-3.5 h-3.5" />
-                            </a>
-                          )}
-                          {article.author.twitter && (
-                            <a
-                              href={formatSocialUrl('twitter', article.author.twitter)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="w-7 h-7 rounded-lg bg-white hover:bg-sky-50 text-slate-500 hover:text-sky-500 border border-slate-200 shadow-2xs flex items-center justify-center transition hover:scale-110"
-                              title="Twitter / X"
+                              className="w-7 h-7 rounded-lg bg-white hover:bg-blue-50 text-slate-500 hover:text-blue-700 border border-slate-200 shadow-2xs flex items-center justify-center transition hover:scale-110"
+                              title="LinkedIn"
                             >
                               <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
-                                <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                                <path d="M19 0h-14c-2.761 0-5 2.239-5 5v14c0 2.761 2.239 5 5 5h14c2.762 0 5-2.239 5-5v-14c0-2.761-2.262-5-5-5zm-11 19h-3v-11h3v11zm-1.5-12.268c-.966 0-1.75-.79-1.75-1.764s.784-1.764 1.75-1.764 1.75.79 1.75 1.764-.783 1.764-1.75 1.764zm13.5 12.268h-3v-5.604c0-3.368-4-3.113-4 0v5.604h-3v-11h3v1.765c1.396-2.586 7-2.777 7 2.476v6.759z" />
                               </svg>
                             </a>
                           )}
@@ -2183,50 +3312,16 @@ export default function SingleArticlePage({ initialData = null }) {
                               </svg>
                             </a>
                           )}
-                          {article.author.instagram && (
-                            <a
-                              href={formatSocialUrl('instagram', article.author.instagram)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="w-7 h-7 rounded-lg bg-white hover:bg-pink-50 text-slate-500 hover:text-pink-600 border border-slate-200 shadow-2xs flex items-center justify-center transition hover:scale-110"
-                              title="Instagram"
-                            >
-                              <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
-                                <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z" />
-                              </svg>
-                            </a>
-                          )}
-                          {article.author.linkedin && (
-                            <a
-                              href={formatSocialUrl('linkedin', article.author.linkedin)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="w-7 h-7 rounded-lg bg-white hover:bg-blue-50 text-slate-500 hover:text-blue-700 border border-slate-200 shadow-2xs flex items-center justify-center transition hover:scale-110"
-                              title="LinkedIn"
-                            >
-                              <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
-                                <path d="M19 0h-14c-2.761 0-5 2.239-5 5v14c0 2.761 2.239 5 5 5h14c2.762 0 5-2.239 5-5v-14c0-2.761-2.262-5-5-5zm-11 19h-3v-11h3v11zm-1.5-12.268c-.966 0-1.75-.79-1.75-1.764s.784-1.764 1.75-1.764 1.75.79 1.75 1.764-.783 1.764-1.75 1.764zm13.5 12.268h-3v-5.604c0-3.368-4-3.113-4 0v5.604h-3v-11h3v1.765c1.396-2.586 7-2.777 7 2.476v6.759z" />
-                              </svg>
-                            </a>
-                          )}
-                          {article.author.youtube && (
-                            <a
-                              href={formatSocialUrl('youtube', article.author.youtube)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="w-7 h-7 rounded-lg bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 shadow-2xs flex items-center justify-center transition hover:scale-110"
-                              title="YouTube"
-                            >
-                              <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
-                                <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
-                              </svg>
-                            </a>
-                          )}
                         </div>
                       )}
                     </div>
                   </div>
                 )}
+
+                {/* Official Disclaimer Box (Displayed below Author Box) */}
+                <div className="w-full my-4 p-3 sm:p-3.5 bg-[#fef9ed] border border-[#f5dfb8] rounded-lg text-xs text-[#8a5314] leading-relaxed">
+                  <strong className="font-semibold">Disclaimer:</strong> The content shown on this page related to government jobs, admit cards and results is either sourced from various internet portals or directly from official government websites. We do not claim any affiliation or authority over this content. It is solely for information providing purposes.
+                </div>
 
                 {/* 12. Others Category Jobs Grid */}
                 <div className="my-8 pt-4 border-t border-slate-200">
@@ -2283,7 +3378,10 @@ export default function SingleArticlePage({ initialData = null }) {
           </section>
 
           {/* ================= RIGHT SIDEBAR WIDGET MATCHING LIVE JOB PAGE REFERENCE ================= */}
-          <aside className="col-span-1 lg:col-span-4 xl:col-span-3 sticky top-20 self-start z-10 space-y-4 max-h-[calc(100vh-5.5rem)] overflow-y-auto">
+          <aside className="col-span-1 lg:col-span-4 xl:col-span-3 sticky top-20 self-start z-10 space-y-4">
+
+            {/* Top Right Square Ad Space */}
+            <SidebarTopSquareAd />
 
             <div className="bg-[#f8f9fa] border border-slate-200 rounded-lg p-3.5 shadow-2xs">
 
@@ -2452,8 +3550,12 @@ export default function SingleArticlePage({ initialData = null }) {
         targetUrl={internalLinkModal.targetUrl}
         targetWindow={internalLinkModal.targetWindow}
         onComplete={(url) => {
+          markDailyPopupUnlocked();
+          setIsDailyUnlocked(true);
           if (url) {
-            setUnlockedUrls((prev) => ({ ...prev, [url]: true }));
+            setTimeout(() => {
+              setUnlockedUrls((prev) => ({ ...prev, [url]: true }));
+            }, 0);
           }
         }}
       />

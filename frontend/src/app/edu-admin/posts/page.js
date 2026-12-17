@@ -12,9 +12,12 @@ import {
   ChevronRight,
   Briefcase
 } from 'lucide-react';
+import { useSession } from 'next-auth/react';
+import { getAuthToken } from '@/utils/auth';
 import { BACKEND_URL } from '@/utils/api';
 
 export default function PostsManagementPage() {
+  const { data: session, status: sessionStatus } = useSession();
   const [posts, setPosts] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -24,12 +27,14 @@ export default function PostsManagementPage() {
   const [contentType, setContentType] = useState('all');
 
   const fetchPosts = async () => {
+    if (sessionStatus === 'loading') return;
     try {
       setLoading(true);
       const queryParams = new URLSearchParams({
         page,
         limit: 12,
         search,
+        status: 'all',
       });
 
       let endpoint = `${BACKEND_URL}/apis/v1/blogs?${queryParams}`;
@@ -37,7 +42,14 @@ export default function PostsManagementPage() {
         endpoint = `${BACKEND_URL}/apis/v1/jobs?${queryParams}`;
       }
 
-      const res = await fetch(endpoint);
+      const token = getAuthToken(session);
+      const res = await fetch(endpoint, {
+        cache: 'no-store',
+        headers: {
+          'x-bypass-cache': '1',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
       const data = await res.json();
 
       if (data.success && data.data) {
@@ -54,7 +66,7 @@ export default function PostsManagementPage() {
 
   useEffect(() => {
     fetchPosts();
-  }, [page, contentType]);
+  }, [page, contentType, session, sessionStatus]);
 
   const typeTabs = [
     { key: 'all', label: 'All Content' },
@@ -189,7 +201,7 @@ export default function PostsManagementPage() {
                   </span>
                   <span>•</span>
                   <span className="font-mono text-[10.5px]">
-                    {p.created_at ? p.created_at.slice(0, 10) : '2026-08-08'}
+                    {String(p.createdAt || p.created_at || '').slice(0, 10) || '-'}
                   </span>
                 </div>
 
@@ -287,7 +299,7 @@ export default function PostsManagementPage() {
 
                     {/* Date */}
                     <td className="py-3 px-4 text-slate-400 font-mono text-[11px]">
-                      {p.created_at ? p.created_at.slice(0, 10) : '2026-08-08'}
+                      {String(p.createdAt || p.created_at || '').slice(0, 10) || '-'}
                     </td>
 
                     {/* Status */}

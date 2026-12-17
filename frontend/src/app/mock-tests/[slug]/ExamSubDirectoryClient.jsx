@@ -21,6 +21,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  ArrowUpDown,
 } from 'lucide-react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
@@ -59,6 +60,7 @@ export default function ExamSubDirectoryClient({
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedSubject, setSelectedSubject] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState('tests-desc');
   const [showFullTopDesc, setShowFullTopDesc] = useState(false);
 
   const examTitle = exam.name || 'Examination';
@@ -121,9 +123,9 @@ export default function ExamSubDirectoryClient({
     });
   }, [subjects, seriesList]);
 
-  // Filter series based on user selections
+  // Filter & sort series based on user selections
   const filteredSeries = useMemo(() => {
-    return seriesList.filter((series) => {
+    const list = seriesList.filter((series) => {
       const titleLower = (series.title || '').toLowerCase();
       const slugLower = (series.slug || '').toLowerCase();
 
@@ -169,7 +171,41 @@ export default function ExamSubDirectoryClient({
 
       return true;
     });
-  }, [seriesList, searchQuery, selectedCategory, selectedSubject, subjects]);
+
+    return list.sort((a, b) => {
+      const testsA = Number(a.total_tests || (Array.isArray(a.tests) ? a.tests.length : 0) || 0);
+      const testsB = Number(b.total_tests || (Array.isArray(b.tests) ? b.tests.length : 0) || 0);
+
+      if (sortBy === 'tests-desc') {
+        // High to Low (Decreasing order of stored tests)
+        if (testsB !== testsA) return testsB - testsA;
+        const usersA = Number(a.total_users || a.total_attempts || 0);
+        const usersB = Number(b.total_users || b.total_attempts || 0);
+        if (usersB !== usersA) return usersB - usersA;
+        return (a.title || '').localeCompare(b.title || '');
+      }
+
+      if (sortBy === 'tests-asc') {
+        // Low to High (Increasing order of stored tests)
+        if (testsA !== testsB) return testsA - testsB;
+        return (a.title || '').localeCompare(b.title || '');
+      }
+
+      if (sortBy === 'popular') {
+        const usersA = Number(a.total_users || a.total_attempts || 0);
+        const usersB = Number(b.total_users || b.total_attempts || 0);
+        if (usersB !== usersA) return usersB - usersA;
+        return testsB - testsA;
+      }
+
+      if (sortBy === 'name') {
+        return (a.title || '').localeCompare(b.title || '');
+      }
+
+      if (testsB !== testsA) return testsB - testsA;
+      return (a.order || 0) - (b.order || 0);
+    });
+  }, [seriesList, searchQuery, selectedCategory, selectedSubject, subjects, sortBy]);
 
   const handleResetFilters = () => {
     setSelectedCategory('all');
@@ -277,7 +313,7 @@ export default function ExamSubDirectoryClient({
             </div>
             <div className="relative">
               <div
-                className={`prose prose-slate max-w-none text-[11px] sm:text-sm text-slate-700 leading-relaxed font-normal transition-all duration-300 ${
+                className={`mock-test-html-content text-[11px] sm:text-sm text-slate-700 leading-relaxed font-normal transition-all duration-300 ${
                   showFullTopDesc ? '' : 'max-h-24 sm:max-h-none overflow-hidden'
                 }`}
                 dangerouslySetInnerHTML={{ __html: topDescriptionHtml }}
@@ -371,6 +407,30 @@ export default function ExamSubDirectoryClient({
               </div>
             )}
 
+            {/* Sort Controls & Count Bar */}
+            <div className="flex flex-col min-[440px]:flex-row min-[440px]:items-center justify-between gap-2 pt-1 pb-1 px-0.5">
+              <span className="text-xs text-slate-500 font-medium">
+                Showing <strong className="text-slate-900 font-bold">{filteredSeries.length}</strong> test series
+              </span>
+
+              <div className="flex items-center gap-1.5 self-end min-[440px]:self-auto">
+                <span className="text-xs text-slate-500 font-medium flex items-center gap-1 shrink-0">
+                  <ArrowUpDown size={12} className="text-slate-400" />
+                  <span>Sort by:</span>
+                </span>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  className="px-2.5 py-1 bg-white border border-slate-300 hover:border-sky-500 focus:border-sky-500 focus:outline-none rounded-lg text-xs font-semibold text-slate-700 cursor-pointer shadow-2xs transition"
+                >
+                  <option value="tests-desc">Mock Tests: High to Low (Decreasing)</option>
+                  <option value="tests-asc">Mock Tests: Low to High (Increasing)</option>
+                  <option value="popular">Most Popular (Attempts)</option>
+                  <option value="name">Alphabetical (A - Z)</option>
+                </select>
+              </div>
+            </div>
+
             {/* Test Series Sub-Directory Grid (Testbook Card Design) */}
             {filteredSeries.length === 0 ? (
               <div className="py-16 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200 space-y-3 w-full max-w-full">
@@ -412,7 +472,7 @@ export default function ExamSubDirectoryClient({
                   </h2>
                 </div>
                 <div
-                  className="prose prose-slate max-w-none text-[11px] sm:text-sm text-slate-700 leading-relaxed font-normal"
+                  className="mock-test-html-content text-[11px] sm:text-sm text-slate-700 leading-relaxed font-normal"
                   dangerouslySetInnerHTML={{ __html: bottomDescriptionHtml }}
                 />
               </div>

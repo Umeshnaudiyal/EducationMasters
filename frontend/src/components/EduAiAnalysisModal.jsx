@@ -36,6 +36,7 @@ import {
   AnimatedBrain,
   AnimatedRotateCcw,
 } from '@/components/AnimatedIcons';
+import { getImageUrl } from '@/utils/image';
 
 export default function EduAiAnalysisModal({
   isOpen,
@@ -238,6 +239,7 @@ export default function EduAiAnalysisModal({
             correctIndex,
             correctText: q.options?.[correctIndex]?.text || '',
             ans_info: q.ans_info || q.explanation || '',
+            ans_info_image: q.ans_info_image || q.explanation_image || q.ansInfoImage || '',
             subject: q.subject_name || q.subject?.name || taxonomy?.name || 'General Studies',
           });
         }
@@ -485,7 +487,7 @@ export default function EduAiAnalysisModal({
                 <h3 className="text-xs sm:text-base font-bold tracking-tight text-white truncate">
                   Edu AI Diagnostics
                 </h3>
-                <span className="text-[9px] sm:text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-blue-500/30 text-blue-300 border border-blue-400/30 leading-none shrink-0">
+                <span className="text-[9px] sm:text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-blue-500/30 text-blue-300 border border-blue-400/30 leading-none shrink-0">
                   AI 3.5
                 </span>
               </div>
@@ -593,7 +595,7 @@ export default function EduAiAnalysisModal({
                 
                 <div className="relative z-10 space-y-1.5 flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-md text-[10px] font-extrabold uppercase tracking-wider text-white border border-white/30 flex items-center gap-1">
+                    <span className="px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-md text-[10px] font-bold uppercase tracking-wider text-white border border-white/30 flex items-center gap-1">
                       <Award size={12} className="text-amber-300" />
                       <span>{analyticsData.aiGrade}</span>
                     </span>
@@ -1022,11 +1024,24 @@ export default function EduAiAnalysisModal({
                                 </div>
                               </div>
 
-                              {/* Explanation */}
-                              {item.ans_info && (
-                                <div className="p-2 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-700 leading-relaxed font-normal">
-                                  <strong className="text-slate-900 font-semibold">Explanation: </strong>
-                                  {item.ans_info}
+                              {/* Explanation & Diagram */}
+                              {(item.ans_info || item.ans_info_image) && (
+                                <div className="p-2 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-700 leading-relaxed font-normal space-y-1.5">
+                                  {item.ans_info && (
+                                    <div>
+                                      <strong className="text-slate-900 font-semibold">Explanation: </strong>
+                                      {item.ans_info}
+                                    </div>
+                                  )}
+                                  {item.ans_info_image && (
+                                    <div className="pt-1">
+                                      <img
+                                        src={getImageUrl(item.ans_info_image)}
+                                        alt="Solution Diagram"
+                                        className="max-h-48 w-auto max-w-full rounded border border-slate-200 bg-white object-contain shadow-2xs"
+                                      />
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -1115,11 +1130,24 @@ export default function EduAiAnalysisModal({
                                 </div>
                               </div>
 
-                              {item.ansInfo && (
-                                <p className="text-[11px] text-slate-600 leading-relaxed pt-1 border-t border-slate-100">
-                                  <strong className="text-slate-800 font-semibold">Solution: </strong>
-                                  {item.ansInfo}
-                                </p>
+                              {(item.ansInfo || item.ansInfoImage || item.ans_info_image) && (
+                                <div className="text-[11px] text-slate-600 leading-relaxed pt-1 border-t border-slate-100 space-y-1">
+                                  {(item.ansInfo || item.ans_info) && (
+                                    <p>
+                                      <strong className="text-slate-800 font-semibold">Solution: </strong>
+                                      {item.ansInfo || item.ans_info}
+                                    </p>
+                                  )}
+                                  {(item.ansInfoImage || item.ans_info_image) && (
+                                    <div className="pt-0.5">
+                                      <img
+                                        src={getImageUrl(item.ansInfoImage || item.ans_info_image)}
+                                        alt="Solution Diagram"
+                                        className="max-h-48 w-auto max-w-full rounded border border-slate-200 bg-white object-contain shadow-2xs"
+                                      />
+                                    </div>
+                                  )}
+                                </div>
                               )}
                             </div>
                           ))}

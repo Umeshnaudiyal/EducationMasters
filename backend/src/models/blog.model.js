@@ -30,6 +30,13 @@ const blogSchema = new mongoose.Schema(
     featured_media: { type: mongoose.Schema.Types.ObjectId, ref: 'Media' },
     media_id: Number,
 
+    faqs: [
+      {
+        question: { type: String, default: '' },
+        answer: { type: String, default: '' },
+      },
+    ],
+
     created_at: { type: String, index: true },
     updated_at: { type: String },
     metadata: {

@@ -4,14 +4,60 @@ import { getToken } from 'next-auth/jwt';
 const NEXTAUTH_SECRET =
   process.env.NEXTAUTH_SECRET || 'educationmasters_nextauth_secret_2026_super_secure_key';
 
-/**
- * Next.js Edge Middleware for Route Protection
- * - Intercepts all requests to /edu-admin/*
- * - Automatically redirects unauthenticated and expired sessions to /edu-login
- * - Prevents already logged-in administrators with active valid sessions from accessing /edu-login
- */
+
+const PAGE_SEGMENT_REGEX = /\/page\/\d+\/?$/;
+const MCQ_ROUTE_REGEX = /\/mcq-questions(\/page\/\d+)?\/?$/;
+
 export async function middleware(req) {
   const { pathname, search } = req.nextUrl;
+
+  const isExcludedPath =
+    pathname.startsWith('/edu-admin') ||
+    pathname.startsWith('/api/') ||
+    pathname.startsWith('/apis/') ||
+    pathname.startsWith('/_next/');
+
+  const isMcqQuestionsPath =
+    !isExcludedPath &&
+    (pathname === '/mcq-questions' ||
+      pathname.startsWith('/mcq-questions/') ||
+      MCQ_ROUTE_REGEX.test(pathname));
+
+  if (isMcqQuestionsPath) {
+    const hasPageSegment = PAGE_SEGMENT_REGEX.test(pathname);
+    const hasCrawlQuery =
+      Boolean(search) &&
+      Array.from(req.nextUrl.searchParams.keys()).some((key) => key !== '_rsc');
+
+    if (hasCrawlQuery || hasPageSegment) {
+      const cleanUrl = req.nextUrl.clone();
+      let cleanPath = pathname.replace(PAGE_SEGMENT_REGEX, '');
+      if (cleanPath.length > 1 && cleanPath.endsWith('/')) {
+        cleanPath = cleanPath.slice(0, -1);
+      }
+      cleanUrl.pathname = cleanPath || '/mcq-questions';
+      cleanUrl.search = '';
+      return NextResponse.redirect(cleanUrl, 301);
+    }
+
+    return NextResponse.next();
+  }
+
+  // Redirect any query on /institutes strictly to clean /institutes
+  if (pathname === '/institutes' || pathname === '/institutes/') {
+    const hasQuery =
+      Boolean(search) &&
+      Array.from(req.nextUrl.searchParams.keys()).some((key) => key !== '_rsc');
+
+    if (hasQuery || pathname === '/institutes/') {
+      const cleanUrl = req.nextUrl.clone();
+      cleanUrl.pathname = '/institutes';
+      cleanUrl.search = '';
+      return NextResponse.redirect(cleanUrl, 301);
+    }
+
+    return NextResponse.next();
+  }
 
   const token = await getToken({
     req,
@@ -37,6 +83,20 @@ export async function middleware(req) {
 
   const isAuthenticated = Boolean(token && token.id && !isTokenExpired);
 
+  // 0. Active Logout Guard: If user is logging out, intercept and redirect directly to home '/'
+  const isLoggingOut = req.cookies.get('isLoggingOut')?.value;
+  if (isLoggingOut) {
+    const response = NextResponse.redirect(new URL('/', req.url));
+    response.cookies.delete('isLoggingOut');
+    response.cookies.delete('next-auth.session-token');
+    response.cookies.delete('__Secure-next-auth.session-token');
+    response.cookies.delete('next-auth.callback-url');
+    response.cookies.delete('__Secure-next-auth.callback-url');
+    response.cookies.delete('next-auth.csrf-token');
+    response.cookies.delete('__Host-next-auth.csrf-token');
+    return response;
+  }
+
   // 1. Protected Admin Panel Routes: /edu-admin and /edu-admin/:path*
   if (pathname.startsWith('/edu-admin')) {
     if (!isAuthenticated) {
@@ -46,7 +106,7 @@ export async function middleware(req) {
       } else {
         loginUrl.searchParams.set('callbackUrl', `${pathname}${search}`);
       }
-      
+
       const response = NextResponse.redirect(loginUrl);
       // Clean up stale session cookies on expired / unauthenticated redirect
       response.cookies.delete('next-auth.session-token');
@@ -83,9 +143,16 @@ export async function middleware(req) {
 
 export const config = {
   matcher: [
+    '/institutes',
     '/edu-admin',
     '/edu-admin/:path*',
     '/edu-login',
+    '/mcq-questions',
+    '/mcq-questions/:path*',
+    '/state/:slug/mcq-questions',
+    '/state/:slug/mcq-questions/:path*',
+    '/:slug/mcq-questions',
+    '/:slug/mcq-questions/:path*',
   ],
 };
 

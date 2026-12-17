@@ -348,7 +348,7 @@ export default function StickyNotesDrawer() {
                             <Pin size={10} className="rotate-45" />
                           </span>
                         )}
-                        <h3 className={`text-sm font-extrabold truncate ${colorTheme.title}`}>
+                        <h3 className={`text-sm font-bold truncate ${colorTheme.title}`}>
                           {note.title}
                         </h3>
                       </div>

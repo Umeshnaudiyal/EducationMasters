@@ -502,11 +502,10 @@ export default function CurrentUserProfilePage() {
   // Helper for input styles with error state
   const getInputClass = (fieldName) => {
     const hasError = Boolean(errors[fieldName] || (fieldName === 'nicename' && errors['username']));
-    return `w-full px-3 py-2 bg-white border rounded text-xs text-slate-800 transition-all ${
-      hasError
+    return `w-full px-3 py-2 bg-white border rounded text-xs text-slate-800 transition-all ${hasError
         ? 'border-red-500 ring-2 ring-red-400/30 bg-red-50/20 focus:border-red-600 focus:ring-2 focus:ring-red-400 focus:outline-none'
         : 'border-slate-300 focus:outline-none focus:border-[#2271b1] focus:ring-1 focus:ring-[#2271b1]'
-    }`;
+      }`;
   };
 
   // Inline Error Text Component
@@ -541,11 +540,10 @@ export default function CurrentUserProfilePage() {
       {/* Toast Alert */}
       {toast && (
         <div
-          className={`fixed top-12 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded shadow-lg text-xs font-semibold transition-all ${
-            toast.type === 'error'
+          className={`fixed top-12 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded shadow-lg text-xs font-semibold transition-all ${toast.type === 'error'
               ? 'bg-red-600 text-white shadow-red-500/20'
               : 'bg-slate-800 text-white shadow-slate-900/20'
-          }`}
+            }`}
         >
           {toast.type === 'error' ? (
             <AlertCircle size={16} />

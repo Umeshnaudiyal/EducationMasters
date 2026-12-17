@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import {
   Trophy,
@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { BACKEND_URL } from '@/utils/api';
 import { getImageUrl } from '@/utils/image';
+import { resolveLeaderboardItemMetrics } from '@/utils/leaderboard';
 
 function CandidateAvatar({ src, name, rank, isUser }) {
   const [imgError, setImgError] = useState(false);
@@ -92,15 +93,18 @@ export default function LeaderboardView({
   );
   const [sortBy, setSortBy] = useState('rank'); // 'rank' | 'score' | 'accuracy' | 'time'
 
-  const fetchLeaderboard = async () => {
+  const currentUserEmail = currentUser?.email || '';
+  const currentUserId = currentUser?.id || currentUser?._id || '';
+
+  const fetchLeaderboard = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
 
       let url = '';
       const params = new URLSearchParams();
-      if (currentUser?.email) params.append('email', currentUser.email);
-      if (currentUser?.id || currentUser?._id) params.append('userId', currentUser.id || currentUser._id);
+      if (currentUserEmail) params.append('email', currentUserEmail);
+      if (currentUserId) params.append('userId', currentUserId);
       if (selectedMedium) params.append('language', selectedMedium);
 
       if (testId) {
@@ -124,17 +128,32 @@ export default function LeaderboardView({
     } finally {
       setLoading(false);
     }
-  };
+  }, [testId, seriesId, currentUserEmail, currentUserId, selectedMedium]);
 
   useEffect(() => {
-    fetchLeaderboard();
-  }, [testId, seriesId, currentUser?.email, selectedMedium]);
+    const timer = setTimeout(() => {
+      fetchLeaderboard();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchLeaderboard]);
 
-  const leaderboardList = data?.leaderboard || [];
+  const leaderboardList = useMemo(() => data?.leaderboard || [], [data]);
   const stats = data?.stats || {};
   const totalParticipants = data?.total_participants || stats?.total_participants || leaderboardList.length || 1;
   const userRank = data?.user_rank || null;
   const maxScore = stats?.max_score || (leaderboardList[0]?.max_score) || 100;
+
+  const getItemMetrics = (item) =>
+    resolveLeaderboardItemMetrics(item, {
+      fallbackMax: maxScore,
+      allowFallbackMax: Boolean(testId),
+      defaultLanguage: selectedMedium,
+    });
+  const topperMetrics = leaderboardList[0] ? getItemMetrics(leaderboardList[0]) : null;
+  const heroTopScore =
+    stats?.highest_score !== undefined ? stats.highest_score : (topperMetrics ? topperMetrics.score : maxScore);
+  const heroTopMax = testId ? maxScore : topperMetrics?.maxScore;
+  const hasValidHeroMax = Boolean(heroTopMax && Number(heroTopScore) <= Number(heroTopMax));
 
   // Filter & Sort rankings strictly by Hindi / English
   const processedRankings = useMemo(() => {
@@ -200,7 +219,7 @@ export default function LeaderboardView({
                 <h3 className="text-lg sm:text-xl font-black text-white tracking-tight">
                   {title}
                 </h3>
-                <span className="px-2.5 py-0.5 bg-emerald-500/20 text-emerald-300 font-extrabold text-[11px] rounded-full uppercase tracking-wider border border-emerald-500/30 flex items-center gap-1.5">
+                <span className="px-2.5 py-0.5 bg-emerald-500/20 text-emerald-300 font-bold text-[11px] rounded-full uppercase tracking-wider border border-emerald-500/30 flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                   Live Ranks
                 </span>
@@ -238,7 +257,7 @@ export default function LeaderboardView({
           </div>
           <div className="flex items-center gap-1.5">
             <Trophy size={13} className="text-amber-400" />
-            <span>Highest Score: <strong className="text-amber-400 font-bold">{stats?.highest_score !== undefined ? stats.highest_score : (leaderboardList[0]?.score || maxScore)} / {maxScore}</strong></span>
+            <span>Highest Score: <strong className="text-amber-400 font-bold">{heroTopScore}{hasValidHeroMax ? ` / ${heroTopMax}` : ' pts'}</strong></span>
           </div>
           <div className="flex items-center gap-1.5">
             <TrendingUp size={13} className="text-emerald-400" />
@@ -350,7 +369,7 @@ export default function LeaderboardView({
                     <span className="text-[11px] font-bold text-slate-200 truncate w-full px-1">
                       {processedRankings[1]?.user_name}
                     </span>
-                    <span className="text-[10px] font-extrabold text-cyan-300">
+                    <span className="text-[10px] font-bold text-cyan-300">
                       {processedRankings[1]?.score !== undefined ? processedRankings[1]?.score : processedRankings[1]?.total_score} pts
                     </span>
                     <div className="w-full h-9 mt-1.5 bg-gradient-to-t from-slate-700/80 to-slate-600/50 rounded-t-xl border-t border-slate-400/50 flex items-center justify-center">
@@ -399,7 +418,7 @@ export default function LeaderboardView({
                     <span className="text-[11px] font-bold text-slate-200 truncate w-full px-1">
                       {processedRankings[2]?.user_name}
                     </span>
-                    <span className="text-[10px] font-extrabold text-cyan-300">
+                    <span className="text-[10px] font-bold text-cyan-300">
                       {processedRankings[2]?.score !== undefined ? processedRankings[2]?.score : processedRankings[2]?.total_score} pts
                     </span>
                     <div className="w-full h-7 mt-1.5 bg-gradient-to-t from-amber-900/60 to-amber-800/40 rounded-t-xl border-t border-amber-600/50 flex items-center justify-center">
@@ -415,11 +434,13 @@ export default function LeaderboardView({
               {processedRankings.map((item, index) => {
                 const isUser = item.is_current_user;
                 const rankNum = item.rank || index + 1;
-                const itemScore = item.score !== undefined ? item.score : item.total_score;
-                const itemMax = item.max_score || maxScore;
-                const itemAcc = item.accuracy !== undefined ? item.accuracy : item.avg_accuracy || 92;
-                const itemTime = item.time_spent_seconds || item.total_time_spent || 0;
-                const itemLang = item.language || (index % 2 === 0 ? 'English' : 'Hindi');
+                const {
+                  score: itemScore,
+                  maxScore: itemMax,
+                  accuracy: itemAcc,
+                  timeSpent: itemTime,
+                  language: itemLang,
+                } = getItemMetrics(item);
 
                 return (
                   <div
@@ -454,7 +475,7 @@ export default function LeaderboardView({
                               🥉 #3
                             </span>
                           ) : (
-                            <span className="font-extrabold text-slate-600 px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px]">
+                            <span className="font-bold text-slate-600 px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px]">
                               #{rankNum}
                             </span>
                           )}
@@ -469,11 +490,11 @@ export default function LeaderboardView({
 
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-extrabold text-slate-900 text-xs sm:text-sm truncate">
+                            <span className="font-bold text-slate-900 text-xs sm:text-sm truncate">
                               {item.user_name}
                             </span>
                             {isUser && (
-                              <span className="px-1.5 py-0.2 bg-blue-600 text-white font-extrabold text-[9px] rounded uppercase shadow-2xs">
+                              <span className="px-1.5 py-0.2 bg-blue-600 text-white font-bold text-[9px] rounded uppercase shadow-2xs">
                                 YOU
                               </span>
                             )}
@@ -504,7 +525,7 @@ export default function LeaderboardView({
                       <div className="bg-slate-50/90 rounded-xl p-1.5 border border-slate-100">
                         <span className="text-[9.5px] text-slate-400 font-semibold block uppercase tracking-wider">Score</span>
                         <span className="text-xs font-black text-blue-600">
-                          {itemScore} <span className="text-[9px] text-slate-400 font-normal">/{itemMax}</span>
+                          {itemScore} <span className="text-[9px] text-slate-400 font-normal">{itemMax ? `/${itemMax}` : 'pts'}</span>
                         </span>
                       </div>
 
@@ -546,11 +567,13 @@ export default function LeaderboardView({
                 {processedRankings.map((item, index) => {
                   const isUser = item.is_current_user;
                   const rankNum = item.rank || index + 1;
-                  const itemScore = item.score !== undefined ? item.score : item.total_score;
-                  const itemMax = item.max_score || maxScore;
-                  const itemAcc = item.accuracy !== undefined ? item.accuracy : item.avg_accuracy || 92;
-                  const itemTime = item.time_spent_seconds || item.total_time_spent || 0;
-                  const itemLang = item.language || (index % 2 === 0 ? 'English' : 'Hindi');
+                  const {
+                    score: itemScore,
+                    maxScore: itemMax,
+                    accuracy: itemAcc,
+                    timeSpent: itemTime,
+                    language: itemLang,
+                  } = getItemMetrics(item);
 
                   return (
                     <tr
@@ -603,7 +626,7 @@ export default function LeaderboardView({
                                 {item.user_name}
                               </span>
                               {isUser && (
-                                <span className="px-1.5 py-0.2 bg-blue-600 text-white font-extrabold text-[9px] rounded uppercase shadow-2xs">
+                                <span className="px-1.5 py-0.2 bg-blue-600 text-white font-bold text-[9px] rounded uppercase shadow-2xs">
                                   YOU
                                 </span>
                               )}
@@ -632,12 +655,12 @@ export default function LeaderboardView({
 
                       <td className="py-3.5 px-4 sm:px-6 text-right font-black text-slate-900">
                         <span className="text-sm font-bold text-[#2271b1]">{itemScore}</span>
-                        <span className="text-xs text-slate-400 font-normal"> / {itemMax}</span>
+                        <span className="text-xs text-slate-400 font-normal">{itemMax ? ` / ${itemMax}` : ' pts'}</span>
                       </td>
 
                       <td className="py-3.5 px-4 sm:px-6 text-right">
                         <div className="inline-flex flex-col items-end">
-                          <span className="font-extrabold text-emerald-700">{itemAcc}%</span>
+                          <span className="font-bold text-emerald-700">{itemAcc}%</span>
                           <div className="w-14 h-1.5 bg-slate-200 rounded-full overflow-hidden mt-0.5">
                             <div
                               className="h-full bg-emerald-500 rounded-full"
